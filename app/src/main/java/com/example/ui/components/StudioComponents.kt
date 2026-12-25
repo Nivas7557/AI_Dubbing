@@ -240,7 +240,7 @@ fun DialogueCueCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = "${segment.syllableCount} syl • Pitch ${String.format("%.2f", segment.pitchScale)}x • Rate ${String.format("%.2f", segment.speakingRate)}x",
+                    text = "${segment.speakerId} • ${segment.syllableCount} syl • Pitch ${String.format("%.2f", segment.pitchScale)}x",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

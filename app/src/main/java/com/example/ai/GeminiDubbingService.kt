@@ -62,9 +62,10 @@ class GeminiDubbingService {
                     properties = mapOf(
                         "startMs" to Schema.integer(description = "Dialogue cue start timestamp in milliseconds"),
                         "endMs" to Schema.integer(description = "Dialogue cue end timestamp in milliseconds"),
+                        "speakerId" to Schema.string(description = "Consistent speaker label such as Speaker 1, Speaker 2, Hero, Narrator"),
                         "originalText" to Schema.string(description = "Transcribed original spoken line"),
                         "dubbedText" to Schema.string(
-                            description = "Natural isochronous dubbing script in target language matching exact duration and syllable rhythm for lip sync"
+                            description = "Natural OTT-style dubbing dialogue in target language matching emotional beats, pauses, and speaking window"
                         ),
                         "syllableCount" to Schema.integer(description = "Approximate syllable count of dubbedText"),
                         "emotion" to Schema.enumeration(
@@ -77,7 +78,7 @@ class GeminiDubbingService {
                         "energyLevel" to Schema.double(description = "Vocal intensity from 0.2 to 1.0")
                     )
                 ),
-                description = "Ordered timeline of lip-timed dubbing segments"
+                description = "Ordered timeline of OTT-style timed dubbing segments"
             )
         )
     )
@@ -145,19 +146,20 @@ class GeminiDubbingService {
         targetLanguage: DubLanguage
     ): GeminiDubbingAnalysis {
         val promptText = """
-            You are an expert cinematic AI Voice Dubbing Director (like Instagram / film studio isochronous dubbing).
+            You are an expert OTT Cinema Dubbing Director (like Netflix / Prime Video multi-language audio localization).
             Analyze the attached media clip carefully:
             - Total clip duration: ${telemetry.durationMs} ms (${telemetry.fps} FPS)
             - Detected speaker baseline pitch: ${telemetry.estimatedPitchHz.toInt()} Hz (${telemetry.voiceProfileLabel})
             - Detected natural silence gaps: ${telemetry.detectedPausesCount}
             - Target dubbing language: ${targetLanguage.displayName} (${targetLanguage.localeTag})
 
-            CRITICAL DUBBING RULES:
-            1. Do NOT produce literal word-for-word translation. Write natural, cinematic, emotion-preserving ${targetLanguage.displayName} dialogue.
-            2. Match exact timing windows [startMs, endMs] inside 0..${telemetry.durationMs} ms so the dubbed speech never overflows pauses or causes video frame freezes.
-            3. Match syllable rhythm & phrasing length to the speaker's mouth-movement duration so lip-sync feels organic.
-            4. Capture exact emotional shifts (INTENSE, ANGRY, WHISPER, DRAMATIC, HAPPY, SAD, NEUTRAL), pitchScale (0.75..1.30), speakingRate (0.80..1.30), pauseBeforeMs, and energyLevel (0.2..1.0).
-            5. If the clip has little or no speech, still return at least 1 segment describing or narrating the scene within [0, ${minOf(telemetry.durationMs, 4000L)}].
+            CRITICAL OTT DUBBING RULES:
+            1. Do NOT produce literal word-for-word translation. Write natural, impactful, emotion-preserving ${targetLanguage.displayName} cinema dialogue.
+            2. Identify distinct speakers consistently using speakerId (e.g., "Speaker 1", "Speaker 2") so multiple characters stay separated.
+            3. Match exact timing windows [startMs, endMs] inside 0..${telemetry.durationMs} ms with natural pauses, skipping pure music/song sections.
+            4. Keep syllable pacing aligned to each speaking turn so OTT audio feels tightly synced to on-screen delivery.
+            5. Capture emotional shifts (INTENSE, ANGRY, WHISPER, DRAMATIC, HAPPY, SAD, NEUTRAL), pitchScale (0.75..1.30), speakingRate (0.80..1.30), pauseBeforeMs, and energyLevel (0.2..1.0).
+            6. If the clip has little or no speech, still return at least 1 segment describing or narrating the scene within [0, ${minOf(telemetry.durationMs, 4000L)}].
         """.trimIndent()
 
         val requestContent = content {
@@ -205,6 +207,7 @@ class GeminiDubbingService {
                     orderIndex = i,
                     startMs = start,
                     endMs = end,
+                    speakerId = obj.optString("speakerId", "Speaker 1").ifBlank { "Speaker 1" },
                     originalText = obj.optString("originalText", ""),
                     dubbedText = obj.optString("dubbedText", ""),
                     syllableCount = obj.optInt("syllableCount", 6).coerceAtLeast(1),

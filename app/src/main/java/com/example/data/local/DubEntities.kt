@@ -53,6 +53,7 @@ data class DialogueSegmentEntity(
     val orderIndex: Int,
     val startMs: Long,
     val endMs: Long,
+    val speakerId: String = "Speaker 1",
     val originalText: String,
     val dubbedText: String,
     val syllableCount: Int,

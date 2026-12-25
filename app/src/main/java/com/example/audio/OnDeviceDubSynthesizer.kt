@@ -60,8 +60,17 @@ class OnDeviceDubSynthesizer(private val context: Context) {
             val basePitchScale = computeBasePitchScale(speakerBasePitchHz) * modulation.pitchShift
             val total = segments.size
 
+            val speakerOffsets = mutableMapOf<String, Float>()
             segments.forEachIndexed { index, segment ->
                 onSegmentProgress(index, total)
+                val speakerOffset = speakerOffsets.getOrPut(segment.speakerId) {
+                    when (speakerOffsets.size % 4) {
+                        0 -> 1.00f
+                        1 -> 1.12f
+                        2 -> 0.89f
+                        else -> 1.06f
+                    }
+                }
                 val emotion = EmotionTag.fromRaw(segment.emotion)
                 val emotionPitchMult = when (emotion) {
                     EmotionTag.INTENSE, EmotionTag.DRAMATIC -> 1.05f
@@ -79,7 +88,7 @@ class OnDeviceDubSynthesizer(private val context: Context) {
                     EmotionTag.NEUTRAL -> 1.0f
                 }
 
-                val targetPitch = (basePitchScale * segment.pitchScale * emotionPitchMult).coerceIn(0.60f, 1.50f)
+                val targetPitch = (basePitchScale * speakerOffset * segment.pitchScale * emotionPitchMult).coerceIn(0.60f, 1.50f)
                 val targetRate = (segment.speakingRate * emotionRateMult).coerceIn(0.65f, 1.65f)
 
                 tts.setPitch(targetPitch)

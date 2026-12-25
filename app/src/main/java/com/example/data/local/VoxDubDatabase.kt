@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [DubProjectEntity::class, DialogueSegmentEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class VoxDubDatabase : RoomDatabase() {
@@ -23,7 +23,8 @@ abstract class VoxDubDatabase : RoomDatabase() {
                     context.applicationContext,
                     VoxDubDatabase::class.java,
                     "voxdub_studio.db"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration(dropAllTables = true)
+                    .build().also { INSTANCE = it }
             }
         }
     }

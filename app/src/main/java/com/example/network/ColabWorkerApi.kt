@@ -124,6 +124,7 @@ class ColabWorkerClient(private val context: Context) {
                 put(JSONObject().apply {
                     put("start_ms", s.startMs)
                     put("end_ms", s.endMs)
+                    put("speaker_id", s.speakerId)
                     put("dubbed_text", s.dubbedText)
                     put("emotion", s.emotion)
                     put("pitch_scale", s.pitchScale)
