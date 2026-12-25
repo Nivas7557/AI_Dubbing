@@ -79,8 +79,8 @@ class VideoMetadataInspector(private val context: Context) {
             }
         }
 
-        // Video is > 15 MB: decode audio track into a compact 16 kHz mono WAV
-        val pcmSamples = decodeAudioSamples(uri, maxDurationMs = 90_000L, targetRate = 16_000)
+        // Video is > 15 MB: decode audio track into a compact 16 kHz mono WAV (up to 5.5 mins ~10.5 MB)
+        val pcmSamples = decodeAudioSamples(uri, maxDurationMs = 330_000L, targetRate = 16_000)
         val wavBytes = encodeMonoWavBytes(pcmSamples, sampleRate = 16_000)
         if (wavBytes.size <= MAX_GEMINI_INLINE_BYTES) {
             wavBytes to "audio/wav"
