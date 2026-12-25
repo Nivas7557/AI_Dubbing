@@ -1,0 +1,365 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.DialogueSegmentEntity
+import com.example.domain.model.EmotionTag
+import com.example.domain.model.ProjectStatus
+import com.example.domain.model.formatTimestampMs
+import kotlin.math.PI
+import kotlin.math.sin
+
+@Composable
+fun StatusPill(status: ProjectStatus, modifier: Modifier = Modifier) {
+    val (bg, fg) = when (status) {
+        ProjectStatus.READY -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        ProjectStatus.SCRIPT_READY -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        ProjectStatus.ANALYZING, ProjectStatus.SYNTHESIZING -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.primary
+        ProjectStatus.FAILED -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        ProjectStatus.DRAFT -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(50),
+        modifier = modifier
+    ) {
+        Text(
+            text = status.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+fun EmotionPill(emotion: EmotionTag, modifier: Modifier = Modifier) {
+    val (bg, fg) = when (emotion) {
+        EmotionTag.ANGRY, EmotionTag.INTENSE ->
+            MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        EmotionTag.DRAMATIC, EmotionTag.HAPPY ->
+            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        EmotionTag.WHISPER, EmotionTag.SAD ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.primary
+        EmotionTag.NEUTRAL ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = emotion.label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+fun AudioWaveformVisualizer(
+    isPlaying: Boolean,
+    activeColor: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "waveform")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wave_phase"
+    )
+
+    Canvas(modifier = modifier) {
+        val barCount = 32
+        val gap = 4.dp.toPx()
+        val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
+        val centerY = size.height / 2f
+
+        for (i in 0 until barCount) {
+            val norm = i.toFloat() / barCount
+            val env = sin(norm * PI).toFloat()
+            val amp = if (isPlaying) {
+                (0.28f + 0.72f * ((sin(phase + i * 0.55f) + 1f) / 2f)) * env
+            } else {
+                (0.18f + 0.25f * ((sin(i * 0.7f) + 1f) / 2f)) * env
+            }
+            val barH = (size.height * amp).coerceAtLeast(4.dp.toPx())
+            val x = i * (barWidth + gap)
+            drawRoundRect(
+                color = activeColor.copy(alpha = if (isPlaying) 0.92f else 0.45f),
+                topLeft = Offset(x, centerY - barH / 2f),
+                size = Size(barWidth, barH),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
+}
+
+@Composable
+fun DialogueCueCard(
+    segment: DialogueSegmentEntity,
+    isActiveNow: Boolean,
+    onEditSegment: (DialogueSegmentEntity) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showEditDialog by remember { mutableStateOf(false) }
+    val emotion = EmotionTag.fromRaw(segment.emotion)
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActiveNow) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            }
+        ),
+        border = BorderStroke(
+            width = if (isActiveNow) 1.5.dp else 1.dp,
+            color = if (isActiveNow) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${formatTimestampMs(segment.startMs)} -> ${formatTimestampMs(segment.endMs)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    EmotionPill(emotion = emotion)
+                }
+
+                IconButton(
+                    onClick = { showEditDialog = true },
+                    modifier = Modifier.testTag("edit_segment_${segment.orderIndex}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Edit dialogue cue",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (segment.originalText.isNotBlank()) {
+                Text(
+                    text = segment.originalText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            Text(
+                text = segment.dubbedText,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "${segment.syllableCount} syl • Pitch ${String.format("%.2f", segment.pitchScale)}x • Rate ${String.format("%.2f", segment.speakingRate)}x",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    if (showEditDialog) {
+        EditSegmentDialog(
+            segment = segment,
+            onDismiss = { showEditDialog = false },
+            onSave = { updated ->
+                onEditSegment(updated)
+                showEditDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditSegmentDialog(
+    segment: DialogueSegmentEntity,
+    onDismiss: () -> Unit,
+    onSave: (DialogueSegmentEntity) -> Unit
+) {
+    var dubbedText by remember { mutableStateOf(segment.dubbedText) }
+    var selectedEmotion by remember { mutableStateOf(EmotionTag.fromRaw(segment.emotion)) }
+    var pitchScale by remember { mutableFloatStateOf(segment.pitchScale) }
+    var speakingRate by remember { mutableFloatStateOf(segment.speakingRate) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Tune Dialogue Cue",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${formatTimestampMs(segment.startMs)} - ${formatTimestampMs(segment.endMs)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                OutlinedTextField(
+                    value = dubbedText,
+                    onValueChange = { dubbedText = it },
+                    label = { Text("Lip-Matched Dubbed Line") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Emotion Tone",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    listOf(
+                        EmotionTag.NEUTRAL,
+                        EmotionTag.INTENSE,
+                        EmotionTag.DRAMATIC,
+                        EmotionTag.WHISPER
+                    ).forEach { tag ->
+                        FilterChip(
+                            selected = selectedEmotion == tag,
+                            onClick = { selectedEmotion = tag },
+                            label = { Text(tag.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                            )
+                        )
+                    }
+                }
+                Text(
+                    text = "Cue Pitch: ${String.format("%.2f", pitchScale)}x",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Slider(
+                    value = pitchScale,
+                    onValueChange = { pitchScale = it },
+                    valueRange = 0.75f..1.30f
+                )
+                Text(
+                    text = "Speaking Cadence: ${String.format("%.2f", speakingRate)}x",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Slider(
+                    value = speakingRate,
+                    onValueChange = { speakingRate = it },
+                    valueRange = 0.75f..1.35f
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val estSyllables = dubbedText.trim().split(Regex("\\s+")).size * 2
+                    onSave(
+                        segment.copy(
+                            dubbedText = dubbedText.trim(),
+                            emotion = selectedEmotion.name,
+                            pitchScale = pitchScale,
+                            speakingRate = speakingRate,
+                            syllableCount = estSyllables.coerceAtLeast(1)
+                        )
+                    )
+                }
+            ) {
+                Text("Save Cue")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}

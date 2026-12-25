@@ -1,0 +1,6 @@
+{
+  "name": "VoxDub",
+  "description": "AI video dubbing player with lip-timed dialogue synthesis, voice modulation, Colab GPU connector, and MP4 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

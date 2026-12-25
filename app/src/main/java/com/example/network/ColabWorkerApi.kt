@@ -1,0 +1,188 @@
+package com.example.network
+
+import android.content.Context
+import com.example.data.local.DialogueSegmentEntity
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import retrofit2.http.GET
+import retrofit2.http.Multipart
+import retrofit2.http.POST
+import retrofit2.http.Part
+import retrofit2.http.Path
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+
+@JsonClass(generateAdapter = true)
+data class ColabHealthResponse(
+    val status: String = "ok",
+    val gpu: String = "T4",
+    val models: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ColabDubSubmitResponse(
+    @Json(name = "job_id") val jobId: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ColabJobStatusResponse(
+    @Json(name = "job_id") val jobId: String,
+    val status: String,
+    val stage: String = "",
+    @Json(name = "progress_percent") val progressPercent: Int = 0,
+    @Json(name = "result_video_url") val resultVideoUrl: String? = null,
+    @Json(name = "error_message") val errorMessage: String? = null
+)
+
+interface ColabWorkerApi {
+    @GET("health")
+    suspend fun checkHealth(): ColabHealthResponse
+
+    @Multipart
+    @POST("api/dub")
+    suspend fun submitDubJob(
+        @Part video: MultipartBody.Part,
+        @Part("target_language") targetLanguage: okhttp3.RequestBody,
+        @Part("enable_lip_sync") enableLipSync: okhttp3.RequestBody,
+        @Part("preserve_bgm") preserveBgm: okhttp3.RequestBody,
+        @Part("segments_json") segmentsJson: okhttp3.RequestBody
+    ): ColabDubSubmitResponse
+
+    @GET("api/jobs/{jobId}")
+    suspend fun getJobStatus(@Path("jobId") jobId: String): ColabJobStatusResponse
+}
+
+class ColabWorkerClient(private val context: Context) {
+
+    private val okHttp = OkHttpClient.Builder()
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(180, TimeUnit.SECONDS)
+        .build()
+
+    private val moshi = Moshi.Builder()
+        .addLast(KotlinJsonAdapterFactory())
+        .build()
+
+    private fun buildApi(baseUrl: String): ColabWorkerApi {
+        val cleanBase = baseUrl.trim().trimEnd('/') + "/"
+        return Retrofit.Builder()
+            .baseUrl(cleanBase)
+            .client(okHttp)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(ColabWorkerApi::class.java)
+    }
+
+    suspend fun testConnection(baseUrl: String): Result<ColabHealthResponse> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) {
+                    "Enter a valid https:// tunnel URL from Google Colab."
+                }
+                buildApi(baseUrl).checkHealth()
+            }
+        }
+
+    suspend fun runColabDubbingJob(
+        baseUrl: String,
+        projectId: Long,
+        localVideoFile: File,
+        targetLanguageCode: String,
+        enableVisualLipSync: Boolean,
+        preserveBgm: Boolean,
+        segments: List<DialogueSegmentEntity>,
+        onProgress: (stage: String, percent: Int) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        val api = buildApi(baseUrl)
+        onProgress("Uploading video to Free Colab GPU...", 8)
+
+        val videoPart = MultipartBody.Part.createFormData(
+            "video",
+            localVideoFile.name,
+            localVideoFile.asRequestBody("video/mp4".toMediaType())
+        )
+        val textPlain = "text/plain".toMediaType()
+        val segmentsPayload = JSONArray().apply {
+            segments.forEach { s ->
+                put(JSONObject().apply {
+                    put("start_ms", s.startMs)
+                    put("end_ms", s.endMs)
+                    put("dubbed_text", s.dubbedText)
+                    put("emotion", s.emotion)
+                    put("pitch_scale", s.pitchScale)
+                    put("speaking_rate", s.speakingRate)
+                })
+            }
+        }.toString()
+
+        val submitResp = api.submitDubJob(
+            video = videoPart,
+            targetLanguage = targetLanguageCode.toRequestBody(textPlain),
+            enableLipSync = enableVisualLipSync.toString().toRequestBody(textPlain),
+            preserveBgm = preserveBgm.toString().toRequestBody(textPlain),
+            segmentsJson = segmentsPayload.toRequestBody("application/json".toMediaType())
+        )
+
+        var resultUrl: String? = null
+        while (resultUrl == null) {
+            delay(2500L)
+            val status = api.getJobStatus(submitResp.jobId)
+            onProgress(
+                status.stage.ifBlank { "Processing on Colab GPU..." },
+                status.progressPercent.coerceIn(10, 94)
+            )
+            when (status.status.lowercase()) {
+                "completed", "done", "succeeded" -> {
+                    resultUrl = status.resultVideoUrl
+                        ?: throw IllegalStateException("Colab finished without a result video URL.")
+                }
+                "failed", "error" -> {
+                    throw IllegalStateException(
+                        status.errorMessage ?: "Colab GPU worker failed during processing."
+                    )
+                }
+            }
+        }
+
+        onProgress("Downloading lip-synced MP4...", 96)
+        val fullDownloadUrl = if (resultUrl.startsWith("http")) {
+            resultUrl
+        } else {
+            baseUrl.trim().trimEnd('/') + "/" + resultUrl.trimStart('/')
+        }
+
+        val outDir = File(context.filesDir, "colab_outputs").apply { mkdirs() }
+        val outFile = File(outDir, "colab_dub_${projectId}.mp4")
+
+        val req = Request.Builder().url(fullDownloadUrl).build()
+        okHttp.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("Failed to download Colab output (HTTP ${resp.code}).")
+            }
+            val body = resp.body ?: throw IllegalStateException("Empty download stream from Colab.")
+            body.byteStream().use { input ->
+                FileOutputStream(outFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+        }
+        outFile
+    }
+}
