@@ -68,6 +68,12 @@ interface ColabWorkerApi {
     suspend fun getJobStatus(@Path("jobId") jobId: String): ColabJobStatusResponse
 }
 
+data class ColabHealthCheckResult(
+    val health: ColabHealthResponse,
+    val latencyMs: Long,
+    val checkedAtMs: Long = System.currentTimeMillis()
+)
+
 class ColabWorkerClient(private val context: Context) {
 
     private val okHttp = OkHttpClient.Builder()
@@ -90,13 +96,20 @@ class ColabWorkerClient(private val context: Context) {
             .create(ColabWorkerApi::class.java)
     }
 
-    suspend fun testConnection(baseUrl: String): Result<ColabHealthResponse> =
+    suspend fun testConnection(baseUrl: String): Result<ColabHealthCheckResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 require(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) {
                     "Enter a valid https:// tunnel URL from Google Colab."
                 }
-                buildApi(baseUrl).checkHealth()
+                val startNs = System.nanoTime()
+                val health = buildApi(baseUrl).checkHealth()
+                val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                ColabHealthCheckResult(
+                    health = health,
+                    latencyMs = latencyMs,
+                    checkedAtMs = System.currentTimeMillis()
+                )
             }
         }
 

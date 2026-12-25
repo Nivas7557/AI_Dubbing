@@ -52,15 +52,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material.icons.rounded.Forward5
+import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,11 +68,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
-import com.example.domain.model.ModulationSettings
 import com.example.domain.model.formatTimestampMs
 import com.example.media.ActiveAudioTrack
 import com.example.media.ExportState
-import com.example.media.VoxDubPlayerController
 import com.example.ui.components.AudioWaveformVisualizer
 import com.example.ui.components.DialogueCueCard
 import com.example.ui.viewmodel.DubProjectViewModel
@@ -90,45 +84,26 @@ fun PlayerLabScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val project by viewModel.project.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val pipelineState by viewModel.pipelineState.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+    val modulation by viewModel.modulationState.collectAsStateWithLifecycle()
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
 
     val currentProject = project ?: return
-    val controller = remember(context) { VoxDubPlayerController(context, scope) }
-
-    DisposableEffect(controller) {
-        onDispose { controller.release() }
-    }
-
-    var pitchShift by remember(currentProject.id) { mutableFloatStateOf(currentProject.pitchShift) }
-    var throatDepth by remember(currentProject.id) { mutableFloatStateOf(currentProject.throatDepth) }
-    var bgmBalance by remember(currentProject.id) { mutableFloatStateOf(currentProject.bgmBalance) }
-    var lipOffsetMs by remember(currentProject.id) { mutableIntStateOf(currentProject.lipOffsetMs) }
 
     LaunchedEffect(
         currentProject.videoUri,
         currentProject.dubbedAudioPath,
         currentProject.colabResultVideoPath
     ) {
-        controller.loadMedia(
+        viewModel.loadPlayerMedia(
             videoUriString = currentProject.videoUri,
             dubbedAudioPath = currentProject.dubbedAudioPath,
             colabVideoPath = currentProject.colabResultVideoPath
         )
     }
-
-    LaunchedEffect(bgmBalance, pitchShift, lipOffsetMs) {
-        controller.updateModulation(
-            bgmBalance = bgmBalance,
-            pitch = pitchShift,
-            lipOffsetMs = lipOffsetMs
-        )
-    }
-
-    val playbackState by controller.playbackState.collectAsStateWithLifecycle()
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -174,10 +149,7 @@ fun PlayerLabScreen(
                     if (currentProject.colabResultVideoPath == null) {
                         FilledTonalButton(
                             onClick = {
-                                viewModel.saveAndApplyModulation(
-                                    ModulationSettings(pitchShift, throatDepth, bgmBalance, lipOffsetMs),
-                                    reRenderWav = true
-                                )
+                                viewModel.saveAndApplyModulation(modulation, reRenderWav = true)
                             },
                             enabled = pipelineState !is PipelineUiState.Working,
                             shape = RoundedCornerShape(14.dp),
@@ -193,7 +165,7 @@ fun PlayerLabScreen(
                     }
 
                     Button(
-                        onClick = { viewModel.exportFinalMp4(bgmBalance) },
+                        onClick = { viewModel.exportFinalMp4(modulation.bgmBalance) },
                         enabled = exportState !is ExportState.Progress,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -237,38 +209,77 @@ fun PlayerLabScreen(
                                     .fillMaxWidth()
                                     .aspectRatio(16f / 9f)
                                     .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                                    .clickable { controller.togglePlayPause() }
+                                    .clickable { viewModel.togglePlayPause() }
                             ) {
                                 AndroidView(
                                     factory = { ctx ->
                                         PlayerView(ctx).apply {
-                                            player = controller.videoPlayer
+                                            player = viewModel.videoPlayer
                                             useController = false
                                         }
                                     },
-                                    update = { view -> view.player = controller.videoPlayer },
+                                    update = { view -> view.player = viewModel.videoPlayer },
                                     modifier = Modifier.fillMaxSize()
                                 )
 
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable { controller.togglePlayPause() }
-                                        .testTag("play_pause_button")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(18.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (playbackState.isPlaying) {
-                                            Icons.Rounded.Pause
-                                        } else {
-                                            Icons.Rounded.PlayArrow
-                                        },
-                                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(30.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.45f))
+                                            .clickable { viewModel.skipBy(-5_000L) }
+                                            .testTag("skip_back_5s_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Replay5,
+                                            contentDescription = "Back 5 seconds",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.55f))
+                                            .clickable { viewModel.togglePlayPause() }
+                                            .testTag("play_pause_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (playbackState.isPlaying) {
+                                                Icons.Rounded.Pause
+                                            } else {
+                                                Icons.Rounded.PlayArrow
+                                            },
+                                            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.45f))
+                                            .clickable { viewModel.skipBy(5_000L) }
+                                            .testTag("skip_forward_5s_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Forward5,
+                                            contentDescription = "Forward 5 seconds",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -292,7 +303,7 @@ fun PlayerLabScreen(
                                 val maxDur = playbackState.durationMs.coerceAtLeast(1000L).toFloat()
                                 Slider(
                                     value = playbackState.currentPositionMs.toFloat().coerceIn(0f, maxDur),
-                                    onValueChange = { controller.seekTo(it.toLong()) },
+                                    onValueChange = { viewModel.seekTo(it.toLong()) },
                                     valueRange = 0f..maxDur
                                 )
                                 Row(
@@ -320,7 +331,7 @@ fun PlayerLabScreen(
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(
                             selected = playbackState.activeTrack == ActiveAudioTrack.ORIGINAL,
-                            onClick = { controller.setActiveTrack(ActiveAudioTrack.ORIGINAL) },
+                            onClick = { viewModel.setActiveTrack(ActiveAudioTrack.ORIGINAL) },
                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                             modifier = Modifier.testTag("track_toggle_original")
                         ) {
@@ -328,7 +339,7 @@ fun PlayerLabScreen(
                         }
                         SegmentedButton(
                             selected = playbackState.activeTrack == ActiveAudioTrack.AI_DUBBED,
-                            onClick = { controller.setActiveTrack(ActiveAudioTrack.AI_DUBBED) },
+                            onClick = { viewModel.setActiveTrack(ActiveAudioTrack.AI_DUBBED) },
                             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                             enabled = playbackState.hasDubTrack,
                             modifier = Modifier.testTag("track_toggle_dubbed")
@@ -395,34 +406,34 @@ fun PlayerLabScreen(
 
                             ModulationSliderRow(
                                 label = "Live Vocal Pitch",
-                                valueLabel = "${String.format("%.2f", pitchShift)}x",
-                                value = pitchShift,
+                                valueLabel = "${String.format("%.2f", modulation.pitchShift)}x",
+                                value = modulation.pitchShift,
                                 range = 0.75f..1.35f,
-                                onValueChange = { pitchShift = it }
+                                onValueChange = viewModel::updatePitchShift
                             )
 
                             ModulationSliderRow(
                                 label = "Throat Depth (Bass Resonance)",
-                                valueLabel = "${(throatDepth * 100).toInt()}%",
-                                value = throatDepth,
+                                valueLabel = "${(modulation.throatDepth * 100).toInt()}%",
+                                value = modulation.throatDepth,
                                 range = 0f..1f,
-                                onValueChange = { throatDepth = it }
+                                onValueChange = viewModel::updateThroatDepth
                             )
 
                             ModulationSliderRow(
                                 label = "Original BGM Level",
-                                valueLabel = "${(bgmBalance * 100).toInt()}%",
-                                value = bgmBalance,
+                                valueLabel = "${(modulation.bgmBalance * 100).toInt()}%",
+                                value = modulation.bgmBalance,
                                 range = 0f..1f,
-                                onValueChange = { bgmBalance = it }
+                                onValueChange = viewModel::updateBgmBalance
                             )
 
                             ModulationSliderRow(
                                 label = "Lip-Sync Timing Offset",
-                                valueLabel = "${if (lipOffsetMs >= 0) "+" else ""}${lipOffsetMs} ms",
-                                value = lipOffsetMs.toFloat(),
+                                valueLabel = "${if (modulation.lipOffsetMs >= 0) "+" else ""}${modulation.lipOffsetMs} ms",
+                                value = modulation.lipOffsetMs.toFloat(),
                                 range = -300f..300f,
-                                onValueChange = { lipOffsetMs = it.toInt() }
+                                onValueChange = { viewModel.updateLipOffsetMs(it.toInt()) }
                             )
                         }
                     }
@@ -443,7 +454,7 @@ fun PlayerLabScreen(
                             segment = segment,
                             isActiveNow = active,
                             onEditSegment = { updated -> viewModel.updateSegment(updated) },
-                            modifier = Modifier.clickable { controller.seekTo(segment.startMs) }
+                            modifier = Modifier.clickable { viewModel.seekTo(segment.startMs) }
                         )
                     }
                 }

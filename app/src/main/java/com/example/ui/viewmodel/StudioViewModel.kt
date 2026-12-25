@@ -24,8 +24,12 @@ private const val TAG = "StudioViewModel"
 sealed interface ColabConnectionState {
     data object Idle : ColabConnectionState
     data object Testing : ColabConnectionState
-    data class Connected(val health: ColabHealthResponse) : ColabConnectionState
-    data class Failed(val error: String) : ColabConnectionState
+    data class Connected(
+        val health: ColabHealthResponse,
+        val latencyMs: Long,
+        val checkedAtMs: Long
+    ) : ColabConnectionState
+    data class Failed(val error: String, val checkedAtMs: Long = System.currentTimeMillis()) : ColabConnectionState
 }
 
 sealed interface ImportState {
@@ -106,15 +110,42 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
             _colabState.value = ColabConnectionState.Testing
             val result = container.colabWorkerClient.testConnection(trimmed)
             _colabState.value = result.fold(
-                onSuccess = { ColabConnectionState.Connected(it) },
-                onFailure = { ColabConnectionState.Failed(it.localizedMessage ?: "Connection failed.") }
+                onSuccess = {
+                    ColabConnectionState.Connected(
+                        health = it.health,
+                        latencyMs = it.latencyMs,
+                        checkedAtMs = it.checkedAtMs
+                    )
+                },
+                onFailure = {
+                    ColabConnectionState.Failed(
+                        error = it.localizedMessage ?: "Connection failed."
+                    )
+                }
             )
+        }
+    }
+
+    fun checkColabStatus() {
+        viewModelScope.launch {
+            val currentUrl = container.settingsRepository.settings.first().colabServerUrl.trim().trimEnd('/')
+            if (currentUrl.isBlank()) {
+                _colabState.value = ColabConnectionState.Failed("Paste a Google Colab tunnel URL first.")
+                return@launch
+            }
+            saveAndTestColabUrl(currentUrl)
         }
     }
 
     fun updateColabOptions(enableVisualLipSync: Boolean, preserveOriginalBgm: Boolean) {
         viewModelScope.launch {
             container.settingsRepository.updateColabOptions(enableVisualLipSync, preserveOriginalBgm)
+        }
+    }
+
+    fun updateDefaultTargetLanguage(languageCode: String) {
+        viewModelScope.launch {
+            container.settingsRepository.updateDefaultTargetLanguage(languageCode)
         }
     }
 

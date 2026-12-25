@@ -167,15 +167,26 @@ class GeminiDubbingService {
             text(promptText)
         }
 
-        val rawJson = runWithFallback { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(requestContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        val rawJson = try {
+            runWithFallback { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(requestContent).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
                 }
+                buffer.toString()
             }
-            buffer.toString()
+        } catch (e: IllegalStateException) {
+            if (e.message?.contains("Default FirebaseApp is not initialized") == true) {
+                throw IllegalStateException(
+                    "Firebase is not configured in this APK build (missing app/google-services.json). " +
+                        "Make sure app/google-services.json is included in your GitHub repo or GOOGLE_SERVICES_JSON secret, then rebuild.",
+                    e
+                )
+            }
+            throw e
         }
 
         if (rawJson.isBlank()) {

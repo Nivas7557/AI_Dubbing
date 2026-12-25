@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.media3.exoplayer.ExoPlayer
 import com.example.data.local.DialogueSegmentEntity
 import com.example.data.local.DubProjectEntity
 import com.example.data.local.StudioSettings
@@ -14,7 +15,10 @@ import com.example.domain.model.DubLanguage
 import com.example.domain.model.ModulationSettings
 import com.example.domain.model.ProjectStatus
 import com.example.domain.model.VideoTelemetry
+import com.example.media.ActiveAudioTrack
 import com.example.media.ExportState
+import com.example.media.PlayerPlaybackState
+import com.example.media.VoxDubPlayerController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -53,6 +57,112 @@ class DubProjectViewModel(
 
     private val _exportState = MutableStateFlow<ExportState?>(null)
     val exportState: StateFlow<ExportState?> = _exportState.asStateFlow()
+
+    private val _modulationState = MutableStateFlow(ModulationSettings())
+    val modulationState: StateFlow<ModulationSettings> = _modulationState.asStateFlow()
+
+    private var playerControllerInstance: VoxDubPlayerController? = null
+    private val playerController: VoxDubPlayerController
+        get() = playerControllerInstance ?: VoxDubPlayerController(
+            context = container.appContext,
+            scope = viewModelScope
+        ).also { controller ->
+            playerControllerInstance = controller
+            val mod = _modulationState.value
+            controller.updateModulation(mod.bgmBalance, mod.pitchShift, mod.lipOffsetMs)
+        }
+
+    val videoPlayer: ExoPlayer
+        get() = playerController.videoPlayer
+
+    private val _playbackState = MutableStateFlow(PlayerPlaybackState())
+    val playbackState: StateFlow<PlayerPlaybackState> = _playbackState.asStateFlow()
+    private var playbackObserverStarted = false
+
+    init {
+        viewModelScope.launch {
+            val saved = container.projectRepository.getProject(projectId) ?: return@launch
+            val mod = ModulationSettings(
+                pitchShift = saved.pitchShift,
+                throatDepth = saved.throatDepth,
+                bgmBalance = saved.bgmBalance,
+                lipOffsetMs = saved.lipOffsetMs
+            )
+            _modulationState.value = mod
+            playerControllerInstance?.updateModulation(mod.bgmBalance, mod.pitchShift, mod.lipOffsetMs)
+        }
+    }
+
+    private fun ensurePlaybackObserver() {
+        if (playbackObserverStarted) return
+        playbackObserverStarted = true
+        val controller = playerController
+        viewModelScope.launch {
+            controller.playbackState.collect { state ->
+                _playbackState.value = state
+            }
+        }
+    }
+
+    fun loadPlayerMedia(
+        videoUriString: String,
+        dubbedAudioPath: String?,
+        colabVideoPath: String?
+    ) {
+        ensurePlaybackObserver()
+        playerController.loadMedia(videoUriString, dubbedAudioPath, colabVideoPath)
+        val mod = _modulationState.value
+        playerController.updateModulation(mod.bgmBalance, mod.pitchShift, mod.lipOffsetMs)
+    }
+
+    fun togglePlayPause() {
+        ensurePlaybackObserver()
+        playerController.togglePlayPause()
+    }
+
+    fun seekTo(positionMs: Long) {
+        ensurePlaybackObserver()
+        playerController.seekTo(positionMs)
+    }
+
+    fun skipBy(deltaMs: Long) {
+        ensurePlaybackObserver()
+        val state = _playbackState.value
+        val maxDur = state.durationMs.coerceAtLeast(0L)
+        val target = if (maxDur > 0L) {
+            (state.currentPositionMs + deltaMs).coerceIn(0L, maxDur)
+        } else {
+            (state.currentPositionMs + deltaMs).coerceAtLeast(0L)
+        }
+        playerController.seekTo(target)
+    }
+
+    fun setActiveTrack(track: ActiveAudioTrack) {
+        ensurePlaybackObserver()
+        playerController.setActiveTrack(track)
+    }
+
+    fun updatePitchShift(pitch: Float) {
+        val next = _modulationState.value.copy(pitchShift = pitch.coerceIn(0.75f, 1.35f))
+        _modulationState.value = next
+        playerControllerInstance?.updateModulation(next.bgmBalance, next.pitchShift, next.lipOffsetMs)
+    }
+
+    fun updateThroatDepth(depth: Float) {
+        _modulationState.value = _modulationState.value.copy(throatDepth = depth.coerceIn(0f, 1f))
+    }
+
+    fun updateBgmBalance(bgm: Float) {
+        val next = _modulationState.value.copy(bgmBalance = bgm.coerceIn(0f, 1f))
+        _modulationState.value = next
+        playerControllerInstance?.updateModulation(next.bgmBalance, next.pitchShift, next.lipOffsetMs)
+    }
+
+    fun updateLipOffsetMs(offsetMs: Int) {
+        val next = _modulationState.value.copy(lipOffsetMs = offsetMs.coerceIn(-300, 300))
+        _modulationState.value = next
+        playerControllerInstance?.updateModulation(next.bgmBalance, next.pitchShift, next.lipOffsetMs)
+    }
 
     fun updateTargetLanguage(language: DubLanguage) {
         viewModelScope.launch {
@@ -286,6 +396,12 @@ class DubProjectViewModel(
 
     fun dismissPipelineError() {
         _pipelineState.value = PipelineUiState.Idle
+    }
+
+    override fun onCleared() {
+        playerControllerInstance?.release()
+        playerControllerInstance = null
+        super.onCleared()
     }
 
     class Factory(

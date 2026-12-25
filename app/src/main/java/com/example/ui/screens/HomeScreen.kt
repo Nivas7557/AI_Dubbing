@@ -74,6 +74,11 @@ import com.example.data.local.DubProjectEntity
 import com.example.domain.model.DubLanguage
 import com.example.domain.model.ProjectStatus
 import com.example.domain.model.formatTimestampMs
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import com.example.ui.components.ColabStatusCard
 import com.example.ui.components.StatusPill
 import com.example.ui.viewmodel.ColabConnectionState
 import com.example.ui.viewmodel.ImportState
@@ -206,6 +211,77 @@ fun HomeScreen(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                             )
                         }
+                    )
+                }
+
+                // Dubbing Status Dashboard
+                item {
+                    val readyCount = projects.count { it.status == ProjectStatus.READY.name }
+                    val processingCount = projects.count {
+                        it.status == ProjectStatus.ANALYZING.name || it.status == ProjectStatus.SYNTHESIZING.name
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        DashboardMetricTile(
+                            label = "Clips",
+                            value = projects.size.toString(),
+                            accent = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardMetricTile(
+                            label = "Ready",
+                            value = readyCount.toString(),
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardMetricTile(
+                            label = "Active",
+                            value = processingCount.toString(),
+                            accent = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Quick Default Target Language Selector
+                item {
+                    val selectedLang = DubLanguage.fromCodeOrName(settings.defaultTargetLanguageCode)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Default Dub Language",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            DubLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = selectedLang == lang,
+                                    onClick = { viewModel.updateDefaultTargetLanguage(lang.isoCode) },
+                                    label = { Text(lang.displayName) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    ),
+                                    modifier = Modifier.testTag("home_lang_chip_${lang.isoCode}")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Google Colab GPU Notebook Status Checker & Connection URL Card
+                item {
+                    ColabStatusCard(
+                        savedUrl = settings.colabServerUrl,
+                        colabState = colabState,
+                        onConnectAndCheck = viewModel::saveAndTestColabUrl,
+                        onRefreshStatus = viewModel::checkColabStatus,
+                        onOpenGuide = onOpenColabBridge
                     )
                 }
 
@@ -500,6 +576,40 @@ private fun EmptyProjectsCard(onPickVideo: () -> Unit) {
             FilledTonalButton(onClick = onPickVideo) {
                 Text("Select First Video")
             }
+        }
+    }
+}
+
+@Composable
+private fun DashboardMetricTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 8.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = accent
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

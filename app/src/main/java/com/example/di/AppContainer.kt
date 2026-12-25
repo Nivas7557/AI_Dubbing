@@ -11,7 +11,7 @@ import com.example.media.Mp4ExportManager
 import com.example.network.ColabWorkerClient
 
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
     private val database by lazy { VoxDubDatabase.getInstance(appContext) }
 
     val projectRepository by lazy { DubProjectRepository(database.dubDao()) }

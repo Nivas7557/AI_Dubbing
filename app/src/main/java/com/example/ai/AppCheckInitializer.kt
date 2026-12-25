@@ -17,9 +17,20 @@ private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_S
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 fun configureAppCheck(context: Context, intent: Intent?) {
+    val appContext = context.applicationContext
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        val firebaseApp = if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
+        } else {
+            FirebaseApp.getInstance()
+        }
+        if (firebaseApp == null) {
+            Log.e(
+                TAG,
+                "FirebaseApp.initializeApp() returned null — google-services.json resources " +
+                    "(google_app_id / project_id) are missing from this APK build."
+            )
+            return
         }
 
         if (BuildConfig.DEBUG) {

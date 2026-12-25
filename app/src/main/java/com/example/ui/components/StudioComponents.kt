@@ -50,10 +50,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.draw.clip
 import com.example.data.local.DialogueSegmentEntity
 import com.example.domain.model.EmotionTag
 import com.example.domain.model.ProjectStatus
 import com.example.domain.model.formatTimestampMs
+import com.example.ui.viewmodel.ColabConnectionState
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -363,3 +378,244 @@ private fun EditSegmentDialog(
         }
     )
 }
+
+@Composable
+fun ColabStatusCard(
+    savedUrl: String,
+    colabState: ColabConnectionState,
+    onConnectAndCheck: (String) -> Unit,
+    onRefreshStatus: () -> Unit,
+    onOpenGuide: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    var urlInput by remember(savedUrl) { mutableStateOf(savedUrl) }
+
+    val (dotColor, statusText, statusColor) = when (colabState) {
+        is ColabConnectionState.Connected -> Triple(
+            MaterialTheme.colorScheme.primary,
+            "ONLINE • ${colabState.health.gpu} (${colabState.latencyMs} ms)",
+            MaterialTheme.colorScheme.primary
+        )
+        is ColabConnectionState.Testing -> Triple(
+            MaterialTheme.colorScheme.secondary,
+            "CHECKING...",
+            MaterialTheme.colorScheme.secondary
+        )
+        is ColabConnectionState.Failed -> Triple(
+            MaterialTheme.colorScheme.error,
+            "OFFLINE",
+            MaterialTheme.colorScheme.error
+        )
+        ColabConnectionState.Idle -> if (savedUrl.isNotBlank()) {
+            Triple(
+                MaterialTheme.colorScheme.secondary,
+                "LINKED • UNVERIFIED",
+                MaterialTheme.colorScheme.secondary
+            )
+        } else {
+            Triple(
+                MaterialTheme.colorScheme.onSurfaceVariant,
+                "NOT LINKED",
+                MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(
+            width = if (colabState is ColabConnectionState.Connected) 1.5.dp else 1.dp,
+            color = if (colabState is ColabConnectionState.Connected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = "Colab GPU Compute",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+
+                Surface(
+                    color = dotColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                label = { Text("Colab Tunnel URL") },
+                placeholder = { Text("https://xxxx.trycloudflare.com") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("colab_url_input")
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Button(
+                    onClick = { onConnectAndCheck(urlInput) },
+                    enabled = colabState !is ColabConnectionState.Testing,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("test_colab_button")
+                ) {
+                    if (colabState is ColabConnectionState.Testing) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Checking...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Connect & Check")
+                    }
+                }
+
+                if (savedUrl.isNotBlank() && colabState !is ColabConnectionState.Testing) {
+                    IconButton(
+                        onClick = onRefreshStatus,
+                        modifier = Modifier.testTag("refresh_colab_status_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Re-check Colab GPU status",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+
+                if (onOpenGuide != null) {
+                    OutlinedButton(
+                        onClick = onOpenGuide,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("open_colab_script_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Code,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Script")
+                    }
+                }
+            }
+
+            when (colabState) {
+                is ColabConnectionState.Connected -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Notebook active • ${colabState.health.gpu} ready for heavy rendering",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (colabState.health.models.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            ) {
+                                colabState.health.models.forEach { model ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = model,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                is ColabConnectionState.Failed -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = colabState.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                else -> {
+                    Text(
+                        text = "Link a free Google Colab T4 notebook for Demucs BGM split, F5-TTS voice cloning & lossless MP4 export.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -41,6 +41,21 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Verify Firebase config (google-services.json)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing! Commit it to the repo or add it as the GOOGLE_SERVICES_JSON GitHub Actions secret so Firebase AI Logic works on device."
+            exit 1
+          fi
+          if ! grep -q "shree.audio.aidubbing" app/google-services.json; then
+            echo "::warning::app/google-services.json does not list package shree.audio.aidubbing."
+          fi
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
