@@ -1,6 +1,7 @@
 // File: GeminiDubbingService.kt
-// Purpose: Uses Firebase AI Logic (Gemini multimodal) to analyze uploaded video/audio clips
-// and generate lip-timed, emotion-tagged dubbing cues with automatic model failover.
+// Purpose: Cleanly rebuilt multimodal Gemini dubbing director using extracted 16 kHz audio +
+// optional keyframes to produce natural sentence-level translations, accurate speaker gender &
+// emotion, and strictly sanitized non-overlapping timestamps.
 package com.example.ai
 
 import android.content.Context
@@ -27,81 +28,66 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.util.Locale
 
 private const val TAG = "GeminiDubbingService"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 28_000L
+private const val FALLBACK_TIMEOUT_MS = 38_000L
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
+private val TRANSIENT_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val BLOCKED_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_PHRASES = listOf(
+    "unavailable", "overloaded", "high demand", "resource exhausted",
+    "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
 )
 
-// Structured result returned by Gemini containing source language, speaker profile, and timed cues.
 data class GeminiDubbingAnalysis(
     val detectedSourceLanguage: String,
     val speakerVoiceSummary: String,
     val segments: List<DialogueSegmentEntity>
 )
 
-// Multimodal Gemini client producing structured JSON dubbing scripts via Firebase AI Logic.
 class GeminiDubbingService(private val context: Context) {
 
-    // Enforces strict JSON output matching DialogueSegmentEntity fields and 54 Navarasa emotions.
     private val dubbingSchema = Schema.obj(
         properties = mapOf(
             "detectedSourceLanguage" to Schema.string(
-                description = "Primary spoken language detected in the clip, e.g. Telugu, Hindi, English"
+                description = "Primary spoken language detected in the clip, e.g. English, Telugu, Hindi"
             ),
             "speakerVoiceSummary" to Schema.string(
-                description = "Concise vocal characterization including pitch depth, cadence, and emotional intensity"
+                description = "Short natural description of speaker gender, tone warmth, and delivery style"
             ),
             "segments" to Schema.array(
                 items = Schema.obj(
                     properties = mapOf(
-                        "startMs" to Schema.integer(description = "Dialogue cue start timestamp in milliseconds"),
-                        "endMs" to Schema.integer(description = "Dialogue cue end timestamp in milliseconds"),
-                        "speakerId" to Schema.string(description = "Consistent speaker label including TRUE heard/seen gender and vocal warmth, e.g. Host (Warm Female), Speaker 2 (Male)"),
-                        "originalText" to Schema.string(description = "Complete, verbatim transcription of every spoken word in this cue"),
-                        "dubbedText" to Schema.string(
-                            description = "Complete, meaning-faithful, natural spoken translation in target language covering EVERY clause in originalText (never drop phrases or omit sentences), without stage directions or brackets"
-                        ),
-                        "syllableCount" to Schema.integer(description = "Approximate syllable count of dubbedText"),
+                        "startMs" to Schema.integer(description = "Cue start timestamp in ms within video duration"),
+                        "endMs" to Schema.integer(description = "Cue end timestamp in ms within video duration"),
+                        "speakerId" to Schema.string(description = "Consistent label with TRUE gender, e.g. Host (Warm Female)"),
+                        "originalText" to Schema.string(description = "Complete verbatim transcription of spoken words in this sentence"),
+                        "dubbedText" to Schema.string(description = "Natural, idiomatic, everyday cinema-quality spoken translation covering FULL meaning with zero stage notes"),
+                        "syllableCount" to Schema.integer(description = "Approximate spoken syllable count of dubbedText"),
                         "emotion" to Schema.enumeration(
                             values = EmotionTag.entries.map { it.name },
-                            description = "True vocal Navarasa emotion actually heard in the voice and seen on the speaker's face (do NOT force Raudra/Bibhatsa for calm or smiling conversational speech)"
+                            description = "Authentic emotion heard/seen (keep calm conversational advice as NEUTRAL/TENDER/SERENE/HAPPY, NOT angry/scorn)"
                         ),
-                        "pitchScale" to Schema.double(description = "Relative vocal pitch multiplier between 0.75 and 1.30"),
-                        "speakingRate" to Schema.double(description = "Relative speaking cadence multiplier between 0.80 and 1.30"),
-                        "pauseBeforeMs" to Schema.integer(description = "Natural silence gap before speaking in ms"),
-                        "energyLevel" to Schema.double(description = "Vocal intensity from 0.2 to 1.0")
+                        "pitchScale" to Schema.double(description = "Relative pitch multiplier 0.85..1.18"),
+                        "speakingRate" to Schema.double(description = "Relative speed multiplier 0.88..1.16"),
+                        "pauseBeforeMs" to Schema.integer(description = "Silence before this cue in ms"),
+                        "energyLevel" to Schema.double(description = "Vocal intensity 0.3..0.95")
                     )
                 ),
-                description = "Ordered timeline of OTT-style timed dubbing segments"
+                description = "Ordered sentence-level dubbing timeline"
             )
         )
     )
 
-    // Builds JSON generation config with the requested Gemini thinking budget.
     private fun buildConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = dubbingSchema
         maxOutputTokens = 8192
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
-    // Primary high-quality model for nuanced prosody splitting & emotion tagging.
     private val primaryModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -109,7 +95,6 @@ class GeminiDubbingService(private val context: Context) {
         )
     }
 
-    // Fast lightweight failover model used on timeouts or transient 429/503/504 errors.
     private val fallbackModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
@@ -117,26 +102,17 @@ class GeminiDubbingService(private val context: Context) {
         )
     }
 
-    // Returns true only for transient capacity/timeout failures worth retrying on fallbackModel.
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
+    private fun isTransientFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+            val msg = e.message.orEmpty().lowercase(Locale.US)
+            if ("app check" in msg || BLOCKED_STATUS_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_STATUS_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
         }
         return false
     }
 
-    // Executes an AI call with bounded timeout and automatic failover to the backup model.
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel) -> T
-    ): T {
+    private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
@@ -145,13 +121,12 @@ class GeminiDubbingService(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
+            if (!isTransientFailure(e)) throw e
             Log.w(TAG, "Primary model hit transient error; failing over", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    // Streams Gemini's multimodal analysis of extracted WAV audio + optional keyframes into timed dubbing cues.
     suspend fun analyzeAndGenerateLipTimedDub(
         projectId: Long,
         mediaBytes: ByteArray,
@@ -161,134 +136,169 @@ class GeminiDubbingService(private val context: Context) {
         speechWindows: List<AcousticSpeechWindow> = emptyList(),
         videoFrames: List<ByteArray> = emptyList()
     ): GeminiDubbingAnalysis {
-        val acousticAnchorsText = if (speechWindows.isNotEmpty()) {
+        verifyAppCheckBeforeAiCall(context)
+
+        val validBursts = speechWindows
+            .filter { it.startMs in 0L until telemetry.durationMs && it.endMs > it.startMs }
+            .take(32)
+        val timingHintBlock = if (validBursts.isNotEmpty()) {
             buildString {
-                appendLine("DETECTED ACOUSTIC SPEECH WINDOWS FROM EXTRACTED AUDIO (${speechWindows.size} bursts):")
-                speechWindows.take(40).forEachIndexed { idx, w ->
-                    appendLine(
-                        "  #${idx + 1}: [${w.startMs}ms..${w.endMs}ms] (${String.format(java.util.Locale.US, "%.1fs", (w.endMs - w.startMs) / 1000.0)}) " +
-                            "energy=${String.format(java.util.Locale.US, "%.2f", w.peakRms)} style=${w.tempoHint}"
-                    )
+                appendLine("DETECTED SPEECH BURSTS (${validBursts.size}):")
+                validBursts.forEachIndexed { i, w ->
+                    val sec = String.format(Locale.US, "%.1fs", (w.endMs - w.startMs) / 1000.0)
+                    appendLine("  #${i + 1}: [${w.startMs}ms..${w.endMs}ms] ($sec, ${w.tempoHint})")
                 }
             }
         } else {
-            "ACOUSTIC SPEECH WINDOWS: Listen closely to the raw audio track for natural pauses and emotional shifts."
+            "Listen directly to the extracted audio to align every sentence boundary."
         }
 
-        val visualHintLine = if (videoFrames.isNotEmpty()) {
-            "- Attached ${videoFrames.size} video keyframes so you can visually verify each speaker's gender, age, smiling warmth, and facial expression."
+        val visualNote = if (videoFrames.isNotEmpty()) {
+            "Attached ${videoFrames.size} keyframes — verify speaker gender, age, and facial warmth visually."
         } else {
-            "- Audio-only analysis: identify gender and tone purely from the human voice timbre, resonance, and speaking cadence (ignore background music bass)."
+            "Audio-only: judge speaker gender strictly from vocal timbre (ignore background music bass)."
         }
 
-        val charBudgetRule = if (targetLanguage == DubLanguage.ENGLISH || targetLanguage == DubLanguage.SPANISH || targetLanguage == DubLanguage.FRENCH) {
-            "~13-15 characters per second"
-        } else {
-            "~11-14 non-space characters per second"
-        }
+        val prompt = """
+            You are a veteran cinema dubbing director creating a smooth, natural ${targetLanguage.displayName} (${targetLanguage.localeTag}) dub.
+            Clip duration: ${telemetry.durationMs} ms (${telemetry.fps} FPS).
+            $visualNote
+            $timingHintBlock
 
-        val promptText = """
-            You are an expert OTT Cinema Dubbing Director (like Netflix / Prime Video multi-language localization).
-            Analyze the extracted audio track${if (videoFrames.isNotEmpty()) " AND the attached video keyframes" else ""} carefully so translated dialogue preserves FULL meaning, exact speaker gender, authentic tone, and smooth natural flow:
-            - Total clip duration: ${telemetry.durationMs} ms (${telemetry.fps} FPS)
-            - Detected natural silence gaps: ${telemetry.detectedPausesCount}
-            - Target dubbing language: ${targetLanguage.displayName} (${targetLanguage.localeTag})
-            $visualHintLine
-            $acousticAnchorsText
-            CRITICAL ACCURACY, GENDER, EMOTION & COMPLETENESS RULES:
-            1. TRUE SPEAKER GENDER & TIMBRE (CRITICAL): Determine each speaker's gender, age, and vocal warmth DIRECTLY from the voice timbre${if (videoFrames.isNotEmpty()) " and the speaker's face in the keyframes" else ""}. Background piano/music can confuse naive pitch trackers — NEVER label a female speaker as "Male Baritone" or vice versa! Use clear speakerId labels like "Host (Warm Female)" or "Guest (Male)".
-            2. TRUE EMOTION MATCHING (CRITICAL): Match the ACTUAL emotion you hear and see! A warm, calm, smiling, or reflective podcast/advice speaker should be tagged TENDER, SOOTHING, SERENE, NEUTRAL, PLAYFUL, TEASING, or HAPPY — do NOT falsely assign BIBHATSA (Cold Scorn/Cynical/Bitter) or RAUDRA (Threatening/Fierce/Angry) just because the topic mentions a flaw or mistake!
-            3. 100% COMPLETE, MEANING-FAITHFUL TRANSLATION (CRITICAL): First transcribe every spoken word accurately into `originalText`. Then translate EVERY clause, thought, and nuance into natural, fluent spoken ${targetLanguage.displayName} in `dubbedText`. NEVER drop phrases, skip clauses, or omit short exclamations like "Oh yes", "Whenever you try to...", or "who cannot take correction"!
-            4. NATURAL SPOKEN FLOW & TIMING: Keep phrasing idiomatic and spoken (not stiff textbook literal), aiming roughly around $charBudgetRule so TTS delivers it smoothly around 0.90x–1.18x. It is much better to be slightly natural and complete than to delete meaning!
-            5. TIMING CONTINUITY: Anchor [startMs, endMs] cleanly onto real speech boundaries without overlapping cues. Avoid unnecessary dead gaps between consecutive phrases of the same sentence so playback flows smoothly and continuously.
-            6. PROSODY TUNING: Set pitchScale (0.85..1.18), speakingRate (0.88..1.18), and energyLevel (0.35..0.95) accurately for the speaker's real delivery (warm conversational speech is typically ~0.55–0.78 energy, ~0.96–1.05 rate).
-            7. Write pure spoken ${targetLanguage.displayName} dialogue with natural punctuation (,, ., ?, !) and zero bracketed stage notes.
-            8. If the clip has little or no speech, return at least 1 scene narration segment within [0, ${minOf(telemetry.durationMs, 4000L)}].
+            RULES FOR HIGHEST QUALITY DUBBING:
+            1. SENTENCE-LEVEL TIMING: Split cleanly at natural pauses so cues are ideally 1.8s–6.5s long. NEVER cram 10+ seconds of multiple sentences into one cue, and NEVER orphan a tiny < 0.6s mid-sentence tail fragment.
+            2. TRUE SPEAKER GENDER: Identify each speaker's actual gender & warmth consistently across every cue (e.g., "Host (Warm Female)").
+            3. AUTHENTIC EMOTION: Match real spoken & facial mood. Calm/warm/smiling advice MUST be NEUTRAL, TENDER, SERENE, or HAPPY — never falsely tag ANGRY/RAUDRA or SCORN/BIBHATSA.
+            4. NATURAL SPOKEN ${targetLanguage.displayName.uppercase(Locale.US)}: Transcribe every word verbatim in `originalText`. Translate the FULL meaning into natural, everyday, flowing spoken ${targetLanguage.displayName} in `dubbedText` — avoid stiff literal word-for-word phrasing and never drop phrases like "Oh yes" or closing words.
+            5. SMOOTH CONTINUITY: Align [startMs, endMs] inside [0, ${telemetry.durationMs}] with zero overlaps and natural short breaths (~50–150ms) between sentences.
+            6. PROSODY: Keep pitchScale in 0.88..1.14, speakingRate in 0.90..1.14, energyLevel in 0.40..0.90.
+            7. Output pure spoken dialogue with natural punctuation (,, ., ?, !) and ZERO brackets or stage directions.
+            8. If there is no speech, return 1 scene cue inside [0, ${minOf(telemetry.durationMs, 4000L)}].
         """.trimIndent()
 
-        verifyAppCheckBeforeAiCall(context)
-
         val requestContent = content {
-            videoFrames.take(3).forEach { jpegBytes ->
-                inlineData(jpegBytes, "image/jpeg")
-            }
+            videoFrames.take(3).forEach { inlineData(it, "image/jpeg") }
             inlineData(mediaBytes, mimeType)
-            text(promptText)
+            text(prompt)
         }
 
         val rawJson = try {
             runWithFallback { model ->
-                val buffer = StringBuilder()
+                val sb = StringBuilder()
                 model.generateContentStream(requestContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
-                    }
+                    chunk.text?.let { if (it.isNotEmpty()) sb.append(it) }
                 }
-                buffer.toString()
+                sb.toString()
             }
         } catch (e: IllegalStateException) {
             if (e.message?.contains("Default FirebaseApp is not initialized") == true) {
                 throw IllegalStateException(
-                    "Firebase is not configured in this APK build (missing app/google-services.json). " +
-                        "Make sure app/google-services.json is included in your GitHub repo or GOOGLE_SERVICES_JSON secret, then rebuild.",
-                    e
+                    "Firebase is not configured in this APK build (missing app/google-services.json).", e
                 )
             }
             throw e
         }
 
-        if (rawJson.isBlank()) {
-            throw IllegalStateException("Gemini returned an empty dubbing analysis.")
-        }
-
-        return parseDubbingJson(projectId, rawJson, telemetry.durationMs)
+        if (rawJson.isBlank()) throw IllegalStateException("Gemini returned an empty script response.")
+        return parseAndSanitize(projectId, rawJson, telemetry.durationMs)
     }
 
-    // Parses Gemini JSON output and clamps timestamps, pitch, speed, and energy into safe bounds.
-    private fun parseDubbingJson(
+    private fun parseAndSanitize(
         projectId: Long,
         jsonString: String,
         totalDurationMs: Long
     ): GeminiDubbingAnalysis {
         val root = JSONObject(jsonString)
-        val detectedLanguage = root.optString("detectedSourceLanguage", "Auto-Detected")
-        val voiceSummary = root.optString("speakerVoiceSummary", "Expressive dialogue cadence")
+        val sourceLang = root.optString("detectedSourceLanguage", "Auto-Detected")
+        val voiceSummary = root.optString("speakerVoiceSummary", "Natural conversational voice")
         val arr = root.optJSONArray("segments")
-            ?: throw IllegalStateException("Gemini response did not contain dialogue segments.")
+            ?: throw IllegalStateException("Gemini response contained no dialogue segments.")
 
-        val segments = mutableListOf<DialogueSegmentEntity>()
+        val safeTotal = totalDurationMs.coerceAtLeast(1000L)
+        val raw = mutableListOf<DialogueSegmentEntity>()
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
-            val start = obj.optLong("startMs", 0L).coerceIn(0L, (totalDurationMs - 300L).coerceAtLeast(0L))
-            val end = obj.optLong("endMs", start + 1500L).coerceIn(start + 300L, totalDurationMs)
-            segments.add(
+            val orig = obj.optString("originalText", "").trim()
+            val dub = obj.optString("dubbedText", "").trim()
+            if (orig.isEmpty() && dub.isEmpty()) continue
+            val start = obj.optLong("startMs", 0L).coerceIn(0L, (safeTotal - 300L).coerceAtLeast(0L))
+            val end = obj.optLong("endMs", start + 1500L).coerceIn((start + 300L).coerceAtMost(safeTotal), safeTotal)
+            raw.add(
                 DialogueSegmentEntity(
                     projectId = projectId,
                     orderIndex = i,
                     startMs = start,
                     endMs = end,
-                    speakerId = obj.optString("speakerId", "Speaker 1").ifBlank { "Speaker 1" },
-                    originalText = obj.optString("originalText", ""),
-                    dubbedText = obj.optString("dubbedText", ""),
+                    speakerId = obj.optString("speakerId", "Speaker 1").trim().ifBlank { "Speaker 1" },
+                    originalText = orig,
+                    dubbedText = dub.ifBlank { orig },
                     syllableCount = obj.optInt("syllableCount", 6).coerceAtLeast(1),
                     emotion = EmotionTag.fromRaw(obj.optString("emotion", "NEUTRAL")).name,
-                    pitchScale = obj.optDouble("pitchScale", 1.0).toFloat().coerceIn(0.75f, 1.30f),
-                    speakingRate = obj.optDouble("speakingRate", 1.0).toFloat().coerceIn(0.75f, 1.35f),
+                    pitchScale = obj.optDouble("pitchScale", 1.0).toFloat().coerceIn(0.82f, 1.22f),
+                    speakingRate = obj.optDouble("speakingRate", 1.0).toFloat().coerceIn(0.84f, 1.22f),
                     pauseBeforeMs = obj.optInt("pauseBeforeMs", 0).coerceAtLeast(0),
-                    energyLevel = obj.optDouble("energyLevel", 0.75).toFloat().coerceIn(0.2f, 1.0f)
+                    energyLevel = obj.optDouble("energyLevel", 0.68).toFloat().coerceIn(0.25f, 1.0f)
                 )
             )
         }
 
-        if (segments.isEmpty()) {
-            throw IllegalStateException("No dialogue segments were extracted from this clip.")
+        val cleaned = sanitizeTimeline(raw, safeTotal)
+        if (cleaned.isEmpty()) throw IllegalStateException("No dialogue segments could be parsed from this clip.")
+        return GeminiDubbingAnalysis(sourceLang, voiceSummary, cleaned)
+    }
+
+    private fun sanitizeTimeline(
+        input: List<DialogueSegmentEntity>,
+        totalDurationMs: Long
+    ): List<DialogueSegmentEntity> {
+        val sorted = input.sortedBy { it.startMs }
+        val out = mutableListOf<DialogueSegmentEntity>()
+
+        for (seg in sorted) {
+            if (out.isNotEmpty()) {
+                val prev = out.last()
+                val segDur = seg.endMs - seg.startMs
+                val gap = (seg.startMs - prev.endMs).coerceAtLeast(0L)
+                val sameSpeaker = prev.speakerId.equals(seg.speakerId, ignoreCase = true)
+                // Merge orphaned tiny fragments into their parent sentence cleanly.
+                if (segDur < 600L && gap < 400L && sameSpeaker && (prev.endMs - prev.startMs) < 7500L) {
+                    out[out.lastIndex] = prev.copy(
+                        endMs = maxOf(prev.endMs, seg.endMs).coerceAtMost(totalDurationMs),
+                        originalText = "${prev.originalText} ${seg.originalText}".trim(),
+                        dubbedText = "${prev.dubbedText} ${seg.dubbedText}".trim(),
+                        syllableCount = prev.syllableCount + seg.syllableCount
+                    )
+                    continue
+                }
+                // Resolve overlaps strictly monotonically.
+                if (seg.startMs < prev.endMs) {
+                    val trimmedPrevEnd = (seg.startMs - 24L).coerceAtLeast(prev.startMs + 300L)
+                    if (trimmedPrevEnd < prev.endMs && prev.endMs - prev.startMs >= 600L) {
+                        out[out.lastIndex] = prev.copy(endMs = trimmedPrevEnd)
+                    }
+                    val adjStart = (out.last().endMs + 24L).coerceIn(0L, (totalDurationMs - 260L).coerceAtLeast(0L))
+                    val adjEnd = maxOf(seg.endMs, adjStart + 260L).coerceAtMost(totalDurationMs)
+                    if (adjEnd - adjStart >= 240L) {
+                        out.add(seg.copy(startMs = adjStart, endMs = adjEnd))
+                    } else {
+                        out[out.lastIndex] = out.last().copy(
+                            endMs = maxOf(out.last().endMs, seg.endMs).coerceAtMost(totalDurationMs),
+                            originalText = "${out.last().originalText} ${seg.originalText}".trim(),
+                            dubbedText = "${out.last().dubbedText} ${seg.dubbedText}".trim()
+                        )
+                    }
+                    continue
+                }
+            }
+            out.add(seg)
         }
 
-        return GeminiDubbingAnalysis(
-            detectedSourceLanguage = detectedLanguage,
-            speakerVoiceSummary = voiceSummary,
-            segments = segments
-        )
+        return out.mapIndexed { idx, s ->
+            val prevEnd = if (idx == 0) 0L else out[idx - 1].endMs
+            s.copy(
+                orderIndex = idx,
+                pauseBeforeMs = if (idx == 0) s.pauseBeforeMs else (s.startMs - prevEnd).toInt().coerceAtLeast(0)
+            )
+        }
     }
 }

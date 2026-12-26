@@ -1,6 +1,6 @@
 // File: DubConsoleScreen.kt
-// Purpose: Freshly redesigned studio console with 3 clash-free workflows (Free Offline,
-// Free GPU Lip-Sync, Cloud Gemini AI), zero-clipping App Check recovery card, and sticky action bar.
+// Purpose: Cleanly rebuilt VoxDub studio console — minimal, fast, zero stuck banners,
+// compact 3-mode workflow selector, clear script cues, and sticky bottom synth bar.
 package com.example.ui.screens
 
 import android.content.ClipData
@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -153,9 +152,7 @@ fun DubConsoleScreen(
                 viewModel.updateEngineMode(DubEngineMode.ON_DEVICE_GEMINI)
                 viewModel.updatePreferBuiltInMinorEngine(true)
             }
-            ConsoleWorkflow.FREE_GPU -> {
-                viewModel.updateEngineMode(DubEngineMode.COLAB_GPU_PRO)
-            }
+            ConsoleWorkflow.FREE_GPU -> viewModel.updateEngineMode(DubEngineMode.COLAB_GPU_PRO)
             ConsoleWorkflow.CLOUD_GEMINI -> {
                 viewModel.updateEngineMode(DubEngineMode.ON_DEVICE_GEMINI)
                 viewModel.updatePreferBuiltInMinorEngine(false)
@@ -165,11 +162,7 @@ fun DubConsoleScreen(
 
     val triggerOfflineAction: () -> Unit = {
         if (segments.isNotEmpty()) {
-            viewModel.synthesizeDubTrack(
-                mode = DubEngineMode.ON_DEVICE_GEMINI,
-                useOfflineFallback = true,
-                onReady = onOpenPlayerLab
-            )
+            viewModel.synthesizeDubTrack(DubEngineMode.ON_DEVICE_GEMINI, useOfflineFallback = true, onReady = onOpenPlayerLab)
         } else {
             viewModel.buildOfflineAcousticCues(targetLanguage)
         }
@@ -198,27 +191,16 @@ fun DubConsoleScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("console_back_button")) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to Studio Home"
-                        )
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Studio Home")
                     }
                 },
                 actions = {
                     StatusPill(status = status)
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("console_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Open Studio Settings & Models"
-                        )
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("console_settings_button")) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Open Settings & Models")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         },
         bottomBar = {
@@ -238,10 +220,7 @@ fun DubConsoleScreen(
                         OutlinedButton(
                             onClick = onOpenPlayerLab,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("open_player_button")
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("open_player_button")
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -270,10 +249,7 @@ fun DubConsoleScreen(
                         },
                         enabled = segments.isNotEmpty() && !isBusy,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .height(48.dp)
-                            .testTag("synthesize_dub_button")
+                        modifier = Modifier.weight(1.3f).height(48.dp).testTag("synthesize_dub_button")
                     ) {
                         Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -293,16 +269,12 @@ fun DubConsoleScreen(
     ) { innerPadding ->
         Box(
             contentAlignment = Alignment.TopCenter,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize().padding(innerPadding)
         ) {
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 640.dp)
+                modifier = Modifier.fillMaxSize().widthIn(max = 640.dp)
             ) {
                 item {
                     ConsoleAudioHeroCard(
@@ -317,35 +289,26 @@ fun DubConsoleScreen(
                     )
                 }
 
-                // Target Language selector
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Target Language",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.horizontalScroll(rememberScrollState())
-                        ) {
-                            DubLanguage.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = targetLanguage == lang,
-                                    onClick = { viewModel.updateTargetLanguage(lang) },
-                                    label = { Text(lang.displayName) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    ),
-                                    modifier = Modifier.testTag("lang_chip_${lang.isoCode}")
-                                )
-                            }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        DubLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = targetLanguage == lang,
+                                onClick = { viewModel.updateTargetLanguage(lang) },
+                                label = { Text(lang.displayName) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                modifier = Modifier.testTag("lang_chip_${lang.isoCode}")
+                            )
                         }
                     }
                 }
 
-                // Unified 3-lane workflow cards
                 item {
                     ConsoleWorkflowSelector(
                         selected = activeWorkflow,
@@ -354,7 +317,6 @@ fun DubConsoleScreen(
                     )
                 }
 
-                // Workflow-specific primary control card (no more clash between Offline switch & Gemini button!)
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -362,45 +324,23 @@ fun DubConsoleScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(14.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
                             when (activeWorkflow) {
                                 ConsoleWorkflow.FREE_OFFLINE -> {
-                                    Text(
-                                        text = "Phone Offline Engine (Zero API • Zero App Check)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "Extracts exact speech timing bursts from audio locally. Edit lines or record Mic ADR, then bake with ONNX / Minor TTS.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                     Button(
                                         onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
                                         enabled = !isBusy,
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("build_offline_cues_button")
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("build_offline_cues_button")
                                     ) {
                                         Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = if (segments.isEmpty()) "Auto-Detect Cues Offline" else "Re-Scan Audio Cues Offline",
-                                            maxLines = 1
-                                        )
+                                        Text(if (segments.isEmpty()) "Auto-Detect Cues Offline" else "Re-Scan Audio Cues", maxLines = 1)
                                     }
                                     OutlinedButton(
                                         onClick = onOpenSettings,
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("console_open_models_button")
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("console_open_models_button")
                                     ) {
                                         Icon(StudioIcons.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -409,66 +349,32 @@ fun DubConsoleScreen(
                                 }
 
                                 ConsoleWorkflow.FREE_GPU -> {
-                                    Text(
-                                        text = if (actorSamplePath != null) {
-                                            "Actor Sample Ready • Free GPU Lip-Sync"
-                                        } else {
-                                            "Colab T4 / Kaggle T4x2 Free GPU Pipeline"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "Demucs BGM ducking + AI4Bharat IndicF5 Telugu clone + Seed-VC emotion transfer + MuseTalk v1.5 visual lip-sync.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         FilledTonalButton(
                                             onClick = { viewModel.extractActorReferenceSample() },
                                             enabled = !isBusy,
                                             shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("extract_actor_sample_button")
+                                            modifier = Modifier.weight(1f).height(48.dp).testTag("extract_actor_sample_button")
                                         ) {
-                                            Text(
-                                                text = if (actorSamplePath != null) "Re-Extract" else "Extract Sample",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Text(if (actorSamplePath != null) "Re-Extract Ref" else "Extract Ref", maxLines = 1)
                                         }
                                         Button(
                                             onClick = onOpenColabBridge,
                                             shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("open_gpu_bridge_button")
+                                            modifier = Modifier.weight(1f).height(48.dp).testTag("open_gpu_bridge_button")
                                         ) {
-                                            Text(
-                                                text = if (gpuLinked) "GPU Linked" else "Link Free GPU",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Text(if (gpuLinked) "GPU Linked" else "Link Free GPU", maxLines = 1)
                                         }
                                     }
                                     OutlinedButton(
                                         onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
                                         enabled = !isBusy,
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("build_offline_cues_button")
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("build_offline_cues_button")
                                     ) {
                                         Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Auto-Detect Cues Offline (0 Quota)", maxLines = 1)
+                                        Text("Detect Cues Offline (0 Quota)", maxLines = 1)
                                     }
                                 }
 
@@ -476,40 +382,22 @@ fun DubConsoleScreen(
                                     VoicePersonaDropdownPicker(
                                         selectedVoice = selectedVoicePersona,
                                         onSelectVoice = viewModel::selectVoicePersona,
-                                        label = "Gemini Neural Voice Cast",
-                                        autoLabel = "Auto Match (Gender & Pitch)",
+                                        label = "Voice Cast",
+                                        autoLabel = "Auto Match (Gender & Tone)",
                                         testTagPrefix = "console_voice"
                                     )
                                     Button(
                                         onClick = { viewModel.analyzeWithGemini(targetLanguage) },
                                         enabled = !isBusy,
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(50.dp)
-                                            .testTag("analyze_dub_button")
+                                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("analyze_dub_button")
                                     ) {
                                         Icon(StudioIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = if (segments.isEmpty()) {
-                                                "Analyze Script & Emotions (Gemini)"
-                                            } else {
-                                                "Re-Analyze (${targetLanguage.displayName})"
-                                            },
+                                            text = if (segments.isEmpty()) "Analyze & Translate (${targetLanguage.displayName})" else "Re-Analyze (${targetLanguage.displayName})",
                                             maxLines = 1
                                         )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
-                                        enabled = !isBusy,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("build_offline_cues_button")
-                                    ) {
-                                        Text("Skip Gemini • Use Offline Cues (0 Quota)", maxLines = 1)
                                     }
                                 }
                             }
@@ -517,7 +405,6 @@ fun DubConsoleScreen(
                     }
                 }
 
-                // Live progress card
                 item {
                     AnimatedVisibility(visible = pipelineState is PipelineUiState.Working) {
                         val working = pipelineState as? PipelineUiState.Working ?: return@AnimatedVisibility
@@ -526,10 +413,7 @@ fun DubConsoleScreen(
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(14.dp)
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
                                 Text(working.stage, style = MaterialTheme.typography.bodyMedium)
                                 LinearProgressIndicator(
                                     progress = { working.progressPercent / 100f },
@@ -540,7 +424,6 @@ fun DubConsoleScreen(
                     }
                 }
 
-                // Error / Quota / App Check recovery card (zero horizontal clipping!)
                 if (pipelineState is PipelineUiState.Error) {
                     val err = pipelineState as PipelineUiState.Error
                     item {
@@ -549,11 +432,7 @@ fun DubConsoleScreen(
                                 quotaInfo = err.quotaInfo,
                                 onRetryOfflineTts = {
                                     selectWorkflow(ConsoleWorkflow.FREE_OFFLINE)
-                                    viewModel.synthesizeDubTrack(
-                                        mode = DubEngineMode.ON_DEVICE_GEMINI,
-                                        useOfflineFallback = true,
-                                        onReady = onOpenPlayerLab
-                                    )
+                                    viewModel.synthesizeDubTrack(DubEngineMode.ON_DEVICE_GEMINI, useOfflineFallback = true, onReady = onOpenPlayerLab)
                                 },
                                 onSwitchToGpuMode = {
                                     selectWorkflow(ConsoleWorkflow.FREE_GPU)
@@ -564,7 +443,7 @@ fun DubConsoleScreen(
                             )
 
                             !err.debugToken.isNullOrBlank() -> AppCheckRecoveryCard(
-                                title = "Gemini Blocked by App Check (Debug Build)",
+                                title = "App Check Verification Required",
                                 message = err.message,
                                 projectId = err.firebaseProjectId ?: tokenSnapshot.projectId,
                                 debugToken = err.debugToken,
@@ -573,16 +452,13 @@ fun DubConsoleScreen(
                                 onCopyToken = {
                                     copyToClipboard(
                                         err.debugToken,
-                                        "Token copied! Paste in ${err.firebaseProjectId ?: tokenSnapshot.projectId} -> App Check -> Manage debug tokens."
+                                        "Token copied! Add in ${err.firebaseProjectId ?: tokenSnapshot.projectId} -> App Check."
                                     )
                                 },
                                 onResetToken = {
                                     viewModel.resetAppCheckDebugToken { newToken ->
                                         tokenRefreshTick++
-                                        copyToClipboard(
-                                            newToken,
-                                            "New token copied! Add it to App Check, then force-close & reopen VoxDub."
-                                        )
+                                        copyToClipboard(newToken, "New token copied! Register it & reopen VoxDub.")
                                     }
                                 },
                                 onGoOffline = {
@@ -604,84 +480,34 @@ fun DubConsoleScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(14.dp)
-                                ) {
-                                    Text(
-                                        text = err.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+                                    Text(err.message, style = MaterialTheme.typography.bodySmall)
                                     OutlinedButton(
                                         onClick = { viewModel.dismissPipelineError() },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.height(48.dp)
-                                    ) {
-                                        Text("Dismiss")
-                                    }
+                                    ) { Text("Dismiss") }
                                 }
                             }
                         }
                     }
                 }
 
-                // Proactive Debug Token helper card ONLY when Gemini AI mode is selected in Debug builds
-                if (BuildConfig.DEBUG && activeWorkflow == ConsoleWorkflow.CLOUD_GEMINI &&
-                    pipelineState !is PipelineUiState.Error && !tokenSnapshot.token.isNullOrBlank()
-                ) {
-                    item {
-                        AppCheckRecoveryCard(
-                            title = "Debug Token Helper (Optional Setup)",
-                            message = "Register this token once under Firebase Console -> ${tokenSnapshot.projectId} -> App Check -> Apps -> ${tokenSnapshot.packageName} -> Manage debug tokens.",
-                            projectId = tokenSnapshot.projectId,
-                            debugToken = tokenSnapshot.token,
-                            needsRestart = tokenSnapshot.needsRestart,
-                            hasSegments = segments.isNotEmpty(),
-                            onCopyToken = {
-                                copyToClipboard(
-                                    tokenSnapshot.token,
-                                    "Copied! Paste in ${tokenSnapshot.projectId} -> App Check."
-                                )
-                            },
-                            onResetToken = {
-                                viewModel.resetAppCheckDebugToken { newToken ->
-                                    tokenRefreshTick++
-                                    copyToClipboard(
-                                        newToken,
-                                        "New token copied! Add it to App Check & restart VoxDub."
-                                    )
-                                }
-                            },
-                            onGoOffline = {
-                                selectWorkflow(ConsoleWorkflow.FREE_OFFLINE)
-                                triggerOfflineAction()
-                            },
-                            onOpenGpuBridge = {
-                                selectWorkflow(ConsoleWorkflow.FREE_GPU)
-                                onOpenColabBridge()
-                            }
-                        )
-                    }
-                }
-
-                // Voice Modulation Sliders
                 item {
                     AdvancedModulationPanel(
                         profile = modulationProfile,
                         onUpdateProfile = viewModel::updateModulationProfile,
-                        title = "Voice Modulation Sliders",
-                        subtitle = "Pitch (st), speed, mood, energy, formant & vibrato",
+                        title = "Voice Modulation",
+                        subtitle = "Pitch, speed, warmth & breathing",
                         initiallyExpanded = false,
                         isBusy = isBusy
                     )
                 }
 
-                // Editable Dialogue Timeline
                 if (segments.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Dialogue Timeline (${segments.size} cues)",
+                            text = "Script Cues (${segments.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )

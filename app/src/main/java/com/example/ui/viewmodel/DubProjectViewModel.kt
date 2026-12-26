@@ -792,7 +792,10 @@ class DubProjectViewModel(
                 val videoUri = if (videoFile.exists()) Uri.fromFile(videoFile) else Uri.parse(current.videoUri)
 
                 _pipelineState.value = PipelineUiState.Working("Extracting clean audio & visual expression cues...", 35)
-                val audioPayload = container.metadataInspector.prepareAudioFirstPayloadForGemini(videoUri)
+                val audioPayload = container.metadataInspector.prepareAudioFirstPayloadForGemini(
+                    uri = videoUri,
+                    expectedDurationMs = current.durationMs
+                )
                 val keyframes = container.metadataInspector.extractPreviewKeyframes(
                     uri = videoUri,
                     durationMs = current.durationMs,
@@ -878,28 +881,39 @@ class DubProjectViewModel(
             try {
                 val videoFile = File(current.videoUri)
                 val videoUri = if (videoFile.exists()) Uri.fromFile(videoFile) else Uri.parse(current.videoUri)
-                val payload = container.metadataInspector.prepareAudioFirstPayloadForGemini(videoUri)
-                val windows = payload.speechWindows
-                val createdSegments = if (windows.isNotEmpty()) {
-                    windows.mapIndexed { idx, w ->
+                val payload = container.metadataInspector.prepareAudioFirstPayloadForGemini(
+                    uri = videoUri,
+                    expectedDurationMs = current.durationMs
+                )
+                val safeDurationMs = current.durationMs.coerceAtLeast(1000L)
+                val validWindows = payload.speechWindows
+                    .filter { it.startMs < safeDurationMs - 250L }
+                    .map { w ->
+                        val s = w.startMs.coerceIn(0L, (safeDurationMs - 300L).coerceAtLeast(0L))
+                        val e = w.endMs.coerceIn(s + 300L, safeDurationMs)
+                        w.copy(startMs = s, endMs = e)
+                    }
+                val createdSegments = if (validWindows.isNotEmpty()) {
+                    validWindows.mapIndexed { idx, w ->
+                        val durSec = ((w.endMs - w.startMs).coerceAtLeast(250L)) / 1000.0
                         DialogueSegmentEntity(
                             projectId = projectId,
                             orderIndex = idx,
                             startMs = w.startMs,
-                            endMs = w.endMs.coerceAtLeast(w.startMs + 600L).coerceAtMost(current.durationMs),
-                            speakerId = if (w.avgPitchHz > 175f) "Speaker 1 (Female)" else "Speaker 1 (Male)",
-                            originalText = "Speech burst #${idx + 1} (${String.format(java.util.Locale.US, "%.1fs", (w.endMs - w.startMs) / 1000.0)})",
+                            endMs = w.endMs,
+                            speakerId = if (w.avgPitchHz > 175f) "Speaker 1 (Female)" else "Speaker 1",
+                            originalText = "Speech burst #${idx + 1} (${String.format(java.util.Locale.US, "%.1fs", durSec)})",
                             dubbedText = "",
                             syllableCount = 6,
                             emotion = when (w.tempoHint) {
-                                "intense_loud" -> EmotionTag.INTENSE.name
-                                "soft_slow" -> EmotionTag.SERENE.name
-                                "fast_urgent" -> EmotionTag.COMMANDING.name
+                                "intense/fast" -> EmotionTag.INTENSE.name
+                                "soft/intimate" -> EmotionTag.SERENE.name
+                                "steady/dense" -> EmotionTag.COMMANDING.name
                                 else -> EmotionTag.NEUTRAL.name
                             },
-                            pitchScale = (w.avgPitchHz / current.detectedPitchHz.coerceAtLeast(90f)).coerceIn(0.82f, 1.22f),
-                            speakingRate = if (w.tempoHint == "fast_urgent") 1.12f else 1.0f,
-                            pauseBeforeMs = if (idx == 0) 0 else (w.startMs - windows[idx - 1].endMs).toInt().coerceAtLeast(0),
+                            pitchScale = (w.avgPitchHz / current.detectedPitchHz.coerceAtLeast(90f)).coerceIn(0.84f, 1.18f),
+                            speakingRate = if (w.tempoHint == "intense/fast") 1.10f else 1.0f,
+                            pauseBeforeMs = if (idx == 0) 0 else (w.startMs - validWindows[idx - 1].endMs).toInt().coerceAtLeast(0),
                             energyLevel = w.peakRms.coerceIn(0.35f, 1.0f)
                         )
                     }

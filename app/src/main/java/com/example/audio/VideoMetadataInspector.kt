@@ -5,6 +5,7 @@ package com.example.audio
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -87,10 +88,29 @@ class VideoMetadataInspector(private val context: Context) {
      * and scans frame-level RMS energy & fundamental pitch (F0) to locate actual spoken windows.
      * Falls back to raw video bytes only when the video contains no audio track.
      */
-    suspend fun prepareAudioFirstPayloadForGemini(uri: Uri): GeminiAudioFirstPayload = withContext(Dispatchers.IO) {
-        val pcmSamples = decodeAudioSamples(uri, maxDurationMs = 330_000L, targetRate = 16_000)
+    suspend fun prepareAudioFirstPayloadForGemini(
+        uri: Uri,
+        expectedDurationMs: Long = 0L
+    ): GeminiAudioFirstPayload = withContext(Dispatchers.IO) {
+        val clipDurationMs = if (expectedDurationMs > 0L) expectedDurationMs else readDurationMs(uri)
+        val decodeCapMs = if (clipDurationMs > 0L) minOf(clipDurationMs + 500L, 330_000L) else 330_000L
+        val rawPcm = decodeAudioSamples(uri, maxDurationMs = decodeCapMs, targetRate = 16_000)
+        val pcmSamples = if (clipDurationMs > 0L && rawPcm.isNotEmpty()) {
+            normalizeDecodedDuration(rawPcm, sampleRate = 16_000, expectedDurationMs = clipDurationMs)
+        } else {
+            rawPcm
+        }
         if (pcmSamples.isNotEmpty()) {
-            val speechWindows = detectAcousticSpeechWindows(pcmSamples, sampleRate = 16_000)
+            val effectiveDurationMs = if (clipDurationMs > 0L) {
+                clipDurationMs
+            } else {
+                (pcmSamples.size.toLong() * 1000L) / 16_000L
+            }
+            val speechWindows = detectAcousticSpeechWindows(
+                samples = pcmSamples,
+                sampleRate = 16_000,
+                maxDurationMs = effectiveDurationMs
+            )
             val maxSamples = (MAX_GEMINI_INLINE_BYTES - 44) / 2
             val trimmed = if (pcmSamples.size > maxSamples) pcmSamples.copyOf(maxSamples) else pcmSamples
             val wavBytes = encodeMonoWavBytes(trimmed, sampleRate = 16_000)
@@ -173,10 +193,11 @@ class VideoMetadataInspector(private val context: Context) {
         frames
     }
 
-    // Scans 16 kHz mono PCM to detect active speech windows, median pitch, RMS energy, and cadence hints.
+    // Scans 16 kHz mono PCM to detect active speech windows strictly bounded inside [0, maxDurationMs].
     private fun detectAcousticSpeechWindows(
         samples: ShortArray,
-        sampleRate: Int
+        sampleRate: Int,
+        maxDurationMs: Long = Long.MAX_VALUE
     ): List<AcousticSpeechWindow> {
         if (samples.size < sampleRate / 4) return emptyList()
         val frameSize = 512 // 32 ms
@@ -244,10 +265,18 @@ class VideoMetadataInspector(private val context: Context) {
             }
         }
 
-        return merged.filter { (s, e) -> (e - s) >= minDurationFrames }.map { (s, e) ->
-            val startMs = ((s.toLong() * hopSize) * 1000L) / sampleRate
-            val endMs = (((e.toLong() * hopSize + frameSize) * 1000L) / sampleRate)
-                .coerceAtLeast(startMs + 250L)
+        val safeClipMs = if (maxDurationMs in 1L..3_600_000L) {
+            maxDurationMs
+        } else {
+            ((samples.size.toLong() * 1000L) / sampleRate).coerceAtLeast(1000L)
+        }
+        return merged.filter { (s, e) -> (e - s) >= minDurationFrames }.mapNotNull { (s, e) ->
+            val rawStartMs = ((s.toLong() * hopSize) * 1000L) / sampleRate
+            val rawEndMs = ((e.toLong() * hopSize + frameSize) * 1000L) / sampleRate
+            if (rawStartMs >= safeClipMs - 200L) return@mapNotNull null
+            val startMs = rawStartMs.coerceIn(0L, (safeClipMs - 250L).coerceAtLeast(0L))
+            val endMs = rawEndMs.coerceIn(startMs + 250L, safeClipMs)
+            if (endMs - startMs < 220L) return@mapNotNull null
 
             var sumRms = 0f
             var peakRms = 0f
@@ -421,12 +450,15 @@ class VideoMetadataInspector(private val context: Context) {
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             val mime = audioFormat.getString(MediaFormat.KEY_MIME)!!
-            val sourceRate = if (audioFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var activeRate = if (audioFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
             } else 44100
-            val channels = if (audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var activeChannels = if (audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
             } else 1
+            var activeEncoding = if (audioFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                audioFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else AudioFormat.ENCODING_PCM_16BIT
 
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(audioFormat, null, null, 0)
@@ -435,7 +467,7 @@ class VideoMetadataInspector(private val context: Context) {
             val bufferInfo = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            val decimation = (sourceRate / 2000).coerceAtLeast(1) // ~2 kHz envelope resolution
+            var decimation = (activeRate / 2000).coerceAtLeast(1)
             var sampleCounter = 0
 
             while (!outputDone) {
@@ -456,26 +488,55 @@ class VideoMetadataInspector(private val context: Context) {
                 }
 
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, 8_000)
-                if (outIdx >= 0) {
+                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val outFmt = codec.outputFormat
+                    if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        activeRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
+                        decimation = (activeRate / 2000).coerceAtLeast(1)
+                    }
+                    if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        activeChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                    }
+                    if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                        activeEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                    }
+                } else if (outIdx >= 0) {
                     val outBuf = codec.getOutputBuffer(outIdx)
                     val ptsUs = bufferInfo.presentationTimeUs
                     if (outBuf != null && bufferInfo.size > 0 && ptsUs in (startUs - 40_000L)..(endUs + 40_000L)) {
                         outBuf.position(bufferInfo.offset)
                         outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                        val sb = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        val frameShorts = ShortArray(sb.remaining())
-                        sb.get(frameShorts)
-                        var idx = 0
-                        while (idx + channels - 1 < frameShorts.size) {
-                            if (sampleCounter % decimation == 0) {
-                                var peak = 0f
-                                for (c in 0 until channels) {
-                                    peak = maxOf(peak, abs(frameShorts[idx + c].toFloat() / 32768f))
+                        outBuf.order(ByteOrder.LITTLE_ENDIAN)
+                        if (activeEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                            val fb = outBuf.asFloatBuffer()
+                            val totalFloats = fb.remaining()
+                            var idx = 0
+                            while (idx + activeChannels - 1 < totalFloats) {
+                                if (sampleCounter % decimation == 0) {
+                                    var peak = 0f
+                                    for (c in 0 until activeChannels) {
+                                        peak = maxOf(peak, abs(fb.get(idx + c)).coerceIn(0f, 1f))
+                                    }
+                                    rawMagnitudes.add(peak)
                                 }
-                                rawMagnitudes.add(peak)
+                                sampleCounter++
+                                idx += activeChannels
                             }
-                            sampleCounter++
-                            idx += channels
+                        } else {
+                            val sb = outBuf.asShortBuffer()
+                            val totalShorts = sb.remaining()
+                            var idx = 0
+                            while (idx + activeChannels - 1 < totalShorts) {
+                                if (sampleCounter % decimation == 0) {
+                                    var peak = 0f
+                                    for (c in 0 until activeChannels) {
+                                        peak = maxOf(peak, abs(sb.get(idx + c).toFloat() / 32768f))
+                                    }
+                                    rawMagnitudes.add(peak)
+                                }
+                                sampleCounter++
+                                idx += activeChannels
+                            }
                         }
                     }
                     codec.releaseOutputBuffer(outIdx, false)
@@ -737,6 +798,48 @@ class VideoMetadataInspector(private val context: Context) {
         return sampleRate.toFloat() / bestLag
     }
 
+    private fun readDurationMs(uri: Uri): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /**
+     * Guards against container/decoder sample-rate quirks (e.g. SBR/HE-AAC reporting half rate).
+     * If decoded PCM length exceeds or falls short of the true container duration by > 12%,
+     * resamples cleanly so timestamps match the actual video timeline 1:1.
+     */
+    private fun normalizeDecodedDuration(
+        samples: ShortArray,
+        sampleRate: Int,
+        expectedDurationMs: Long
+    ): ShortArray {
+        val expectedSamples = ((expectedDurationMs / 1000.0) * sampleRate).toInt().coerceAtLeast(1)
+        val ratio = samples.size.toDouble() / expectedSamples.toDouble()
+        if (ratio in 0.88..1.12) {
+            return if (samples.size > expectedSamples) samples.copyOf(expectedSamples) else samples
+        }
+        Log.w(
+            TAG,
+            "Decoded audio duration drift detected (decoded=${samples.size}, expected=$expectedSamples, ratio=$ratio); resampling to exact clip duration."
+        )
+        return ShortArray(expectedSamples) { outIdx ->
+            val srcPos = outIdx * ratio
+            val i0 = srcPos.toInt().coerceIn(0, samples.lastIndex)
+            val i1 = (i0 + 1).coerceIn(0, samples.lastIndex)
+            val frac = (srcPos - i0)
+            val valInterp = samples[i0] * (1.0 - frac) + samples[i1] * frac
+            valInterp.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
     private fun decodeAudioSamples(
         uri: Uri,
         maxDurationMs: Long,
@@ -744,7 +847,7 @@ class VideoMetadataInspector(private val context: Context) {
     ): ShortArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
-        val collected = mutableListOf<Short>()
+        val collected = ArrayList<Short>(minOf((maxDurationMs / 1000L * targetRate).toInt(), 5_280_000).coerceAtLeast(16_000))
 
         try {
             extractor.setDataSource(context, uri, null)
@@ -763,15 +866,20 @@ class VideoMetadataInspector(private val context: Context) {
 
             extractor.selectTrack(audioTrackIndex)
             val mime = audioFormat.getString(MediaFormat.KEY_MIME)!!
-            val sourceRate = if (audioFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var activeRate = if (audioFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
             } else {
                 44100
             }
-            val channels = if (audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var activeChannels = if (audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
             } else {
                 1
+            }
+            var activeEncoding = if (audioFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                audioFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                AudioFormat.ENCODING_PCM_16BIT
             }
 
             codec = MediaCodec.createDecoderByType(mime)
@@ -782,8 +890,12 @@ class VideoMetadataInspector(private val context: Context) {
             var inputDone = false
             var outputDone = false
             val maxUs = maxDurationMs * 1000L
-            val step = (sourceRate.toFloat() / targetRate.toFloat()).coerceAtLeast(1f)
-            var sampleAccum = 0f
+            val maxOutSamples = ((maxDurationMs / 1000.0) * targetRate).toInt().coerceAtLeast(1)
+            // Box-filter downsampling accumulator to prevent aliasing & duration drift.
+            var step = (activeRate.toDouble() / targetRate.toDouble()).coerceAtLeast(0.25)
+            var bucketSum = 0.0
+            var bucketCount = 0
+            var sampleAccum = 0.0
 
             while (!outputDone) {
                 if (!inputDone) {
@@ -803,32 +915,74 @@ class VideoMetadataInspector(private val context: Context) {
                 }
 
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000)
-                if (outIdx >= 0) {
+                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val outFmt = codec.outputFormat
+                    if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        activeRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
+                        step = (activeRate.toDouble() / targetRate.toDouble()).coerceAtLeast(0.25)
+                    }
+                    if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        activeChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                    }
+                    if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                        activeEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                    }
+                    Log.d(TAG, "Audio decoder format changed: rate=$activeRate Hz, ch=$activeChannels, enc=$activeEncoding")
+                } else if (outIdx >= 0) {
                     val outBuf = codec.getOutputBuffer(outIdx)
-                    if (outBuf != null && bufferInfo.size > 0) {
+                    if (outBuf != null && bufferInfo.size > 0 && collected.size < maxOutSamples) {
                         outBuf.position(bufferInfo.offset)
                         outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                        val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        val frameShorts = ShortArray(shortBuf.remaining())
-                        shortBuf.get(frameShorts)
+                        outBuf.order(ByteOrder.LITTLE_ENDIAN)
 
-                        var i = 0
-                        while (i + channels - 1 < frameShorts.size) {
-                            var mono = 0
-                            for (c in 0 until channels) {
-                                mono += frameShorts[i + c].toInt()
+                        if (activeEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                            val fb = outBuf.asFloatBuffer()
+                            val totalFloats = fb.remaining()
+                            var i = 0
+                            while (i + activeChannels - 1 < totalFloats && collected.size < maxOutSamples) {
+                                var mono = 0.0
+                                for (c in 0 until activeChannels) {
+                                    mono += fb.get(i + c).toDouble() * 32767.0
+                                }
+                                mono /= activeChannels
+                                bucketSum += mono
+                                bucketCount++
+                                sampleAccum += 1.0
+                                while (sampleAccum >= step && collected.size < maxOutSamples) {
+                                    sampleAccum -= step
+                                    val avg = if (bucketCount > 0) bucketSum / bucketCount else mono
+                                    collected.add(avg.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+                                    bucketSum = 0.0
+                                    bucketCount = 0
+                                }
+                                i += activeChannels
                             }
-                            mono /= channels
-                            sampleAccum += 1f
-                            if (sampleAccum >= step) {
-                                sampleAccum -= step
-                                collected.add(mono.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+                        } else {
+                            val sb = outBuf.asShortBuffer()
+                            val totalShorts = sb.remaining()
+                            var i = 0
+                            while (i + activeChannels - 1 < totalShorts && collected.size < maxOutSamples) {
+                                var mono = 0.0
+                                for (c in 0 until activeChannels) {
+                                    mono += sb.get(i + c).toDouble()
+                                }
+                                mono /= activeChannels
+                                bucketSum += mono
+                                bucketCount++
+                                sampleAccum += 1.0
+                                while (sampleAccum >= step && collected.size < maxOutSamples) {
+                                    sampleAccum -= step
+                                    val avg = if (bucketCount > 0) bucketSum / bucketCount else mono
+                                    collected.add(avg.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+                                    bucketSum = 0.0
+                                    bucketCount = 0
+                                }
+                                i += activeChannels
                             }
-                            i += channels
                         }
                     }
                     codec.releaseOutputBuffer(outIdx, false)
-                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0 || collected.size >= maxOutSamples) {
                         outputDone = true
                     }
                 }

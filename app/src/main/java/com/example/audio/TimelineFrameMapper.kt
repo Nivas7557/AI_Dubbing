@@ -1,11 +1,9 @@
 // File: TimelineFrameMapper.kt
 // Purpose: Snaps dialogue cue timestamps to exact video frame boundaries and computes
-// monotonic, non-overlapping PCM sample windows plus natural text budgets per frame slot.
+// strictly monotonic, non-overlapping, empty-range-proof PCM sample windows.
 package com.example.audio
 
 import com.example.data.local.DialogueSegmentEntity
-import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToLong
 
@@ -26,6 +24,19 @@ data class FrameAlignedCueSlot(
 // Maps variable-FPS video durations cleanly onto exact audio sample positions.
 object TimelineFrameMapper {
 
+    // Coerces value safely even if min > max due to rounding or edge-case tail cues.
+    private fun safeCoerceInt(value: Int, a: Int, b: Int): Int {
+        val lo = minOf(a, b)
+        val hi = maxOf(a, b)
+        return value.coerceIn(lo, hi)
+    }
+
+    private fun safeCoerceLong(value: Long, a: Long, b: Long): Long {
+        val lo = minOf(a, b)
+        val hi = maxOf(a, b)
+        return value.coerceIn(lo, hi)
+    }
+
     // Sanitizes frame rates (e.g., 23.976, 24, 29.97, 30, 60) to avoid division by zero.
     fun normalizeFps(rawFps: Float): Double {
         return if (rawFps.isFinite() && rawFps in 10f..120f) rawFps.toDouble() else 30.0
@@ -39,38 +50,39 @@ object TimelineFrameMapper {
 
     // Converts a video frame index into an exact mono PCM sample index.
     fun frameToSampleIndex(frameIndex: Long, fps: Double, sampleRate: Int): Int {
-        if (frameIndex <= 0L) return 0
+        if (frameIndex <= 0L || sampleRate <= 0) return 0
         return ((frameIndex.toDouble() / fps) * sampleRate).roundToLong().coerceAtLeast(0L).toInt()
     }
 
-    // Builds strictly monotonic frame-snapped slots covering every cue without overlap or cut-off.
+    // Builds strictly monotonic frame-snapped slots covering every cue without overlap or out-of-range crashes.
     fun mapSegmentsToFrames(
         segments: List<DialogueSegmentEntity>,
         videoFps: Float,
         totalDurationMs: Long,
         sampleRate: Int,
         lipOffsetMs: Int,
-        breathGapMs: Int = 40
+        breathGapMs: Int = 20,
+        bufferTotalSamples: Int? = null
     ): List<FrameAlignedCueSlot> {
         if (segments.isEmpty()) return emptyList()
 
         val fps = normalizeFps(videoFps)
-        val totalFrames = maxOf(
-            1L,
-            ceil((totalDurationMs.coerceAtLeast(1000L) / 1000.0) * fps).toLong()
-        )
-        val totalSamples = frameToSampleIndex(totalFrames, fps, sampleRate)
-            .coerceAtLeast((sampleRate * 1.0).toInt())
+        val safeDurationMs = totalDurationMs.coerceAtLeast(1000L)
+        val exactTotalSamples = (bufferTotalSamples ?: ((safeDurationMs / 1000.0) * sampleRate).toInt())
+            .coerceAtLeast(sampleRate.coerceAtLeast(1))
+        val totalFrames = maxOf(2L, ((safeDurationMs / 1000.0) * fps).roundToLong())
         val breathGapFrames = maxOf(1L, ((breathGapMs / 1000.0) * fps).roundToLong())
-        val breathGapSamples = frameToSampleIndex(breathGapFrames, fps, sampleRate)
-        val minCueFrames = maxOf(2L, floor(fps * 0.28).toLong()) // >= ~280ms per frame slot
+        val minCueFrames = maxOf(2L, floor(fps * 0.25).toLong()).coerceAtMost(totalFrames)
+        val lastValidSample = (exactTotalSamples - 1).coerceAtLeast(0)
 
-        // First pass: snap raw start/end timestamps to exact video frame indices.
+        // First pass: snap raw start/end timestamps to exact video frame indices inside [0, totalFrames].
         val snapped = segments.mapIndexed { idx, seg ->
-            val rawStart = (seg.startMs + lipOffsetMs).coerceIn(0L, totalDurationMs)
-            val rawEnd = (seg.endMs + lipOffsetMs).coerceIn(rawStart + 180L, totalDurationMs)
-            var sFrame = snapMsToFrameIndex(rawStart, fps).coerceIn(0L, (totalFrames - minCueFrames).coerceAtLeast(0L))
-            var eFrame = snapMsToFrameIndex(rawEnd, fps).coerceIn(sFrame + minCueFrames, totalFrames)
+            val maxStartMs = (safeDurationMs - 250L).coerceAtLeast(0L)
+            val rawStart = safeCoerceLong(seg.startMs + lipOffsetMs, 0L, maxStartMs)
+            val rawEnd = safeCoerceLong(seg.endMs + lipOffsetMs, rawStart + 250L, safeDurationMs)
+            val maxStartFrame = (totalFrames - minCueFrames).coerceAtLeast(0L)
+            val sFrame = safeCoerceLong(snapMsToFrameIndex(rawStart, fps), 0L, maxStartFrame)
+            val eFrame = safeCoerceLong(snapMsToFrameIndex(rawEnd, fps), sFrame + minCueFrames, totalFrames)
             Triple(idx, seg, sFrame to eFrame)
         }
 
@@ -80,10 +92,9 @@ object TimelineFrameMapper {
 
         for (i in snapped.indices) {
             val (idx, seg, range) = snapped[i]
-            val startFrame = maxOf(range.first, prevEndFrame)
-                .coerceIn(0L, (totalFrames - 1L).coerceAtLeast(0L))
-            val nominalEndFrame = maxOf(range.second, startFrame + minCueFrames)
-                .coerceAtMost(totalFrames)
+            val maxFrameStart = (totalFrames - 1L).coerceAtLeast(0L)
+            val startFrame = safeCoerceLong(maxOf(range.first, prevEndFrame), 0L, maxFrameStart)
+            val nominalEndFrame = safeCoerceLong(maxOf(range.second, startFrame + minCueFrames), startFrame + 1L, totalFrames)
             prevEndFrame = nominalEndFrame
 
             val nextRawStartFrame = if (i + 1 < snapped.size) {
@@ -91,29 +102,33 @@ object TimelineFrameMapper {
             } else {
                 totalFrames
             }
-            // Allow gentle extension into trailing silence gap without touching next speaker's frame.
+            // Allow gentle extension into trailing silence gap without colliding with next speaker's start frame.
             val availableEndFrame = if (i + 1 < snapped.size) {
-                maxOf(
+                safeCoerceLong(
+                    maxOf(nominalEndFrame, nextRawStartFrame - breathGapFrames),
                     nominalEndFrame,
-                    (nextRawStartFrame - breathGapFrames).coerceAtLeast(nominalEndFrame)
-                ).coerceAtMost(totalFrames)
+                    totalFrames
+                )
             } else {
                 totalFrames
             }
 
-            val slotStartSample = frameToSampleIndex(startFrame, fps, sampleRate)
-                .coerceIn(0, (totalSamples - 1).coerceAtLeast(0))
-            val slotEndSample = frameToSampleIndex(nominalEndFrame, fps, sampleRate)
-                .coerceIn(slotStartSample + 1, totalSamples)
-            val availableEndSample = frameToSampleIndex(availableEndFrame, fps, sampleRate)
-                .coerceIn(slotEndSample, totalSamples)
-                .let { endPos ->
-                    if (i + 1 < snapped.size && endPos + breathGapSamples < totalSamples) {
-                        endPos
-                    } else {
-                        endPos
-                    }
-                }
+            val slotStartSample = safeCoerceInt(
+                frameToSampleIndex(startFrame, fps, sampleRate),
+                0,
+                lastValidSample
+            )
+            val minSlotEnd = (slotStartSample + 1).coerceAtMost(exactTotalSamples)
+            val slotEndSample = safeCoerceInt(
+                frameToSampleIndex(nominalEndFrame, fps, sampleRate),
+                minSlotEnd,
+                exactTotalSamples
+            )
+            val availableEndSample = safeCoerceInt(
+                frameToSampleIndex(availableEndFrame, fps, sampleRate),
+                slotEndSample,
+                exactTotalSamples
+            )
 
             val frameCount = (nominalEndFrame - startFrame).coerceAtLeast(1L)
             val targetDurationMs = ((frameCount.toDouble() / fps) * 1000.0).roundToLong()
@@ -137,7 +152,7 @@ object TimelineFrameMapper {
         return slots
     }
 
-    // Computes smooth frame-snapped start sample keeping speech sequential and never colliding with active lines.
+    // Computes smooth frame-snapped start sample strictly inside [0, totalSamples - 1] with zero range crashes.
     fun computeSafePlacementStart(
         slot: FrameAlignedCueSlot,
         mixCursorSample: Int,
@@ -146,22 +161,25 @@ object TimelineFrameMapper {
         sampleRate: Int,
         audioLengthSamples: Int
     ): Int {
-        val nominal = slot.slotStartSample
+        val lastValidSample = (totalSamples - 1).coerceAtLeast(0)
+        val safeCursor = mixCursorSample.coerceIn(0, lastValidSample)
+        val nominal = slot.slotStartSample.coerceIn(0, lastValidSample)
         val snapStep = maxOf(1, (sampleRate / fps).roundToLong().toInt())
 
-        if (nominal >= mixCursorSample) {
-            // Pull back at most 2 video frames into preceding silence only when the cue barely exceeds its slot.
+        if (nominal >= safeCursor) {
+            // Pull back up to 2 frames into preceding silence only when the cue slightly exceeds its slot.
             val maxPullSamples = frameToSampleIndex(2L, fps, sampleRate)
-            val slackBefore = (nominal - mixCursorSample).coerceIn(0, maxPullSamples)
+            val slackBefore = (nominal - safeCursor).coerceIn(0, maxPullSamples)
             val room = (slot.availableEndSample - nominal).coerceAtLeast(0)
             val needed = (audioLengthSamples - room).coerceAtLeast(0)
             val pull = minOf(slackBefore, needed)
-            val shifted = nominal - pull
-            return ((shifted / snapStep) * snapStep).coerceIn(mixCursorSample, (totalSamples - 1).coerceAtLeast(0))
+            val shifted = (nominal - pull).coerceAtLeast(safeCursor)
+            val snapped = (shifted / snapStep) * snapStep
+            return safeCoerceInt(snapped, safeCursor, lastValidSample)
         }
 
-        // Never jump backward onto active speech from the previous cue; snap cleanly forward to mixCursorSample.
-        val snappedCursor = (((mixCursorSample + snapStep - 1) / snapStep) * snapStep)
-        return snappedCursor.coerceIn(mixCursorSample, (totalSamples - 1).coerceAtLeast(0))
+        // Never jump backward onto active speech from the previous cue; snap cleanly forward to safeCursor.
+        val snappedCursor = ((safeCursor.toLong() + snapStep - 1L) / snapStep) * snapStep
+        return safeCoerceInt(snappedCursor.toInt(), safeCursor, lastValidSample)
     }
 }

@@ -1,12 +1,11 @@
 // File: ConsoleStudioCards.kt
-// Purpose: Freshly redesigned, zero-overflow Material 3 studio cards for DubConsoleScreen
-// covering workflow selection, proactive App Check debug token sync, and recovery actions.
+// Purpose: Sleek, minimal Material 3 studio cards for the rebuilt DubConsoleScreen:
+// compact 3-mode segmented selector, audio status hero card, and error-only App Check recovery card.
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -33,9 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -43,7 +39,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.StudioIcons
 
-// Unified 3-lane workflow shown in DubConsoleScreen so offline, free GPU, and cloud AI never clash.
 enum class ConsoleWorkflow(
     val title: String,
     val badge: String,
@@ -51,21 +46,21 @@ enum class ConsoleWorkflow(
     val tag: String
 ) {
     FREE_OFFLINE(
-        title = "Free Offline",
+        title = "Offline",
         badge = "0 QUOTA",
-        subtitle = "Runs on phone • Zero Firebase / App Check needed",
+        subtitle = "On-device ONNX / Minor TTS • Zero cloud needed",
         tag = "workflow_free_offline"
     ),
     FREE_GPU(
         title = "Free GPU",
         badge = "LIP-SYNC",
-        subtitle = "Colab T4 / Kaggle T4x2 • IndicF5 + Seed-VC + MuseTalk",
+        subtitle = "Colab T4 / Kaggle T4x2 • IndicF5 + Seed-VC + MuseTalk v1.5",
         tag = "workflow_free_gpu"
     ),
     CLOUD_GEMINI(
         title = "Gemini AI",
         badge = "CLOUD",
-        subtitle = "Auto script translation & Neural TTS (needs App Check)",
+        subtitle = "Natural translation, gender/emotion match & Neural TTS",
         tag = "workflow_cloud_gemini"
     )
 }
@@ -81,120 +76,77 @@ fun ConsoleWorkflowSelector(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        Text(
-            text = "Choose Dubbing Workflow",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-        ConsoleWorkflow.entries.forEach { flow ->
-            val isSelected = selected == flow
-            val icon: ImageVector = when (flow) {
-                ConsoleWorkflow.FREE_OFFLINE -> StudioIcons.Memory
-                ConsoleWorkflow.FREE_GPU -> StudioIcons.CloudQueue
-                ConsoleWorkflow.CLOUD_GEMINI -> StudioIcons.AutoAwesome
-            }
-            val badgeLabel = if (flow == ConsoleWorkflow.FREE_GPU && gpuLinked) "GPU LINKED" else flow.badge
-            val accentColor = when {
-                isSelected -> MaterialTheme.colorScheme.primary
-                flow == ConsoleWorkflow.FREE_GPU && gpuLinked -> MaterialTheme.colorScheme.secondary
-                else -> MaterialTheme.colorScheme.outlineVariant
-            }
-
-            Card(
-                onClick = { onSelect(flow) },
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    }
-                ),
-                border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, accentColor),
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag(flow.tag)
+                    .padding(5.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                ConsoleWorkflow.entries.forEach { flow ->
+                    val isSelected = selected == flow
+                    val label = if (flow == ConsoleWorkflow.FREE_GPU && gpuLinked) "GPU Live" else flow.title
+                    Surface(
+                        onClick = { onSelect(flow) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelected) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
-                            )
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) Icons.Rounded.CheckCircle else icon,
-                            contentDescription = null,
-                            tint = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.weight(1f)
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag(flow.tag)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 6.dp)
                         ) {
-                            Text(
-                                text = flow.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                            Surface(
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                            Icon(
+                                imageVector = when (flow) {
+                                    ConsoleWorkflow.FREE_OFFLINE -> StudioIcons.Memory
+                                    ConsoleWorkflow.FREE_GPU -> StudioIcons.CloudQueue
+                                    ConsoleWorkflow.CLOUD_GEMINI -> StudioIcons.AutoAwesome
                                 },
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Text(
-                                    text = badgeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
+                                contentDescription = null,
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        Text(
-                            text = flow.subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }
         }
+        Text(
+            text = "${selected.badge} • ${selected.subtitle}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
     }
 }
 
@@ -212,13 +164,13 @@ fun ConsoleAudioHeroCard(
 ) {
     val gradient = Brush.linearGradient(
         listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
             MaterialTheme.colorScheme.surfaceContainer
         )
     )
     Card(
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -235,7 +187,8 @@ fun ConsoleAudioHeroCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = StudioIcons.GraphicEq,
@@ -247,15 +200,16 @@ fun ConsoleAudioHeroCard(
                         text = "$sourceLang → $targetLang",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                     shape = RoundedCornerShape(50)
                 ) {
                     Text(
-                        text = "$pitchHz Hz • $fps FPS • $durationLabel",
+                        text = "$durationLabel • $fps FPS",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
@@ -264,25 +218,27 @@ fun ConsoleAudioHeroCard(
             }
 
             Text(
-                text = voiceSummary.ifBlank { "Baseline speaker pitch ~$pitchHz Hz detected from audio track" },
+                text = voiceSummary.ifBlank { "Ready for clean audio extraction (~$pitchHz Hz baseline hint)" },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                MiniStepBadge(label = "Audio", done = true, modifier = Modifier.weight(1f))
-                MiniStepBadge(label = "Script ($cueCount)", done = cueCount > 0, modifier = Modifier.weight(1f))
-                MiniStepBadge(label = "Dub Mix", done = isReady, modifier = Modifier.weight(1f))
+                StepBadge(label = "Audio", done = true, modifier = Modifier.weight(1f))
+                StepBadge(label = "Script ($cueCount)", done = cueCount > 0, modifier = Modifier.weight(1f))
+                StepBadge(label = "Dub Mix", done = isReady, modifier = Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun MiniStepBadge(
+private fun StepBadge(
     label: String,
     done: Boolean,
     modifier: Modifier = Modifier
@@ -296,7 +252,7 @@ private fun MiniStepBadge(
         border = BorderStroke(
             width = 1.dp,
             color = if (done) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
             } else {
                 MaterialTheme.colorScheme.outlineVariant
             }
@@ -334,7 +290,7 @@ private fun MiniStepBadge(
     }
 }
 
-// Balanced, zero-clipping App Check Debug Token card using a clean 2x2 action grid.
+// Shown ONLY when an actual App Check error / 403 occurs (never stuck on healthy sessions).
 @Composable
 fun AppCheckRecoveryCard(
     title: String,
@@ -371,21 +327,9 @@ fun AppCheckRecoveryCard(
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(20.dp)
                 )
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -411,37 +355,26 @@ fun AppCheckRecoveryCard(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(10.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(10.dp)) {
                     Text(
-                        text = "Project: $projectId • Package: shree.audio.aidubbing",
+                        text = "Project: $projectId • shree.audio.aidubbing",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = debugToken,
                         fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = MaterialTheme.typography.labelMedium
                     )
                 }
             }
 
-            // Row 1: Token actions (strictly 2 equal-width buttons — never clipped!)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 FilledTonalButton(
                     onClick = onCopyToken,
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("copy_appcheck_token_button")
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("copy_appcheck_token_button")
                 ) {
                     Icon(StudioIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -450,11 +383,8 @@ fun AppCheckRecoveryCard(
                 OutlinedButton(
                     onClick = onResetToken,
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("reset_appcheck_token_button")
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("reset_appcheck_token_button")
                 ) {
                     Icon(StudioIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -462,40 +392,27 @@ fun AppCheckRecoveryCard(
                 }
             }
 
-            // Row 2: Zero-App-Check instant bypass actions
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = onGoOffline,
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                    modifier = Modifier.weight(1f).height(48.dp)
                         .testTag(if (hasSegments) "appcheck_offline_fallback_button" else "appcheck_offline_cues_button")
                 ) {
                     Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (hasSegments) "Dub Offline" else "Offline Cues",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(if (hasSegments) "Dub Offline" else "Offline Cues", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = onOpenGpuBridge,
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("appcheck_open_gpu_button")
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("appcheck_open_gpu_button")
                 ) {
                     Icon(StudioIcons.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -507,9 +424,7 @@ fun AppCheckRecoveryCard(
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Text("Dismiss")
                 }
