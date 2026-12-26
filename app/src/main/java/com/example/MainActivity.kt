@@ -1,3 +1,6 @@
+// File: MainActivity.kt
+// Purpose: App entry point that configures Firebase App Check, enables edge-to-edge UI,
+// creates the manual AppContainer dependency graph, and hosts the Navigation Compose graph.
 package com.example
 
 import android.os.Bundle
@@ -22,24 +25,31 @@ import com.example.ui.theme.VoxDubTheme
 import com.example.ui.viewmodel.DubProjectViewModel
 import com.example.ui.viewmodel.StudioViewModel
 
+// Navigation route constants and helper builders for all app screens.
 object Routes {
     const val HOME = "home"
     const val DUB_CONSOLE = "dub_console/{projectId}"
     const val PLAYER_LAB = "player_lab/{projectId}"
     const val COLAB_BRIDGE = "colab_bridge"
 
+    // Builds the route to open DubConsoleScreen for a specific project ID.
     fun dubConsole(projectId: Long) = "dub_console/$projectId"
+    // Builds the route to open PlayerLabScreen for a specific project ID.
     fun playerLab(projectId: Long) = "player_lab/$projectId"
 }
 
+// Single-activity host for the entire Jetpack Compose UI.
 class MainActivity : ComponentActivity() {
+    // Initializes App Check, edge-to-edge insets, dependency container, and root Compose theme.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Configure Firebase App Check with launch intent before any UI or ViewModels
+        // Configure Firebase App Check with launch intent before any UI or ViewModels run.
         configureAppCheck(this, intent)
 
+        // Draw behind system status/navigation bars with proper Compose WindowInsets padding.
         enableEdgeToEdge()
+        // Shared singleton container holding repositories, audio DSP engines, and API clients.
         val container = AppContainer(applicationContext)
 
         setContent {
@@ -50,9 +60,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// Defines the screen navigation graph and wires scoped ViewModels to each destination.
 @Composable
 private fun VoxDubNavGraph(container: AppContainer) {
     val navController = rememberNavController()
+    // Activity-scoped ViewModel shared between Home and ColabBridge screens.
     val studioViewModel: StudioViewModel = viewModel(
         factory = remember(container) { StudioViewModel.Factory(container) }
     )
@@ -61,6 +73,7 @@ private fun VoxDubNavGraph(container: AppContainer) {
         navController = navController,
         startDestination = Routes.HOME
     ) {
+        // Project library & video import screen.
         composable(Routes.HOME) {
             HomeScreen(
                 viewModel = studioViewModel,
@@ -70,11 +83,13 @@ private fun VoxDubNavGraph(container: AppContainer) {
             )
         }
 
+        // Script analysis, emotion setup, ADR guide & synthesis console for a single project.
         composable(
             route = Routes.DUB_CONSOLE,
             arguments = listOf(navArgument("projectId") { type = NavType.LongType })
         ) { backStackEntry ->
             val projectId = backStackEntry.arguments?.getLong("projectId") ?: 0L
+            // Project-scoped ViewModel keyed per route so state stays isolated per clip.
             val projectVm: DubProjectViewModel = viewModel(
                 key = "console_$projectId",
                 factory = remember(projectId, container) {
@@ -89,6 +104,7 @@ private fun VoxDubNavGraph(container: AppContainer) {
             )
         }
 
+        // Frozen-video dubbing player lab with Cues, Mixer, FX Rack, Pitch & Batch tabs.
         composable(
             route = Routes.PLAYER_LAB,
             arguments = listOf(navArgument("projectId") { type = NavType.LongType })
@@ -106,6 +122,7 @@ private fun VoxDubNavGraph(container: AppContainer) {
             )
         }
 
+        // Option 2 remote GPU worker bridge & one-click Colab script screen.
         composable(Routes.COLAB_BRIDGE) {
             ColabBridgeScreen(
                 viewModel = studioViewModel,

@@ -1,3 +1,6 @@
+// File: PlayerLabDeck.kt
+// Purpose: Hosts the pinned 16:9 video preview deck (live captions, waveform scrub bar,
+// Original/Dub+BGM/Dub Only monitor) and the Open-Source Offline Models reference card.
 package com.example.ui.components
 
 import androidx.annotation.OptIn

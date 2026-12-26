@@ -1,3 +1,6 @@
+// File: VoxDubPlayerController.kt
+// Purpose: Synchronizes 3 ExoPlayer streams (Video, AI Dubbed Voice, Isolated Clean BGM)
+// so dubbed previews mute original dialogue completely and allow instant A/B monitoring.
 package com.example.media
 
 import android.content.Context
@@ -90,6 +93,7 @@ class VoxDubPlayerController(
         startPositionTicker()
     }
 
+    // Loads video, dubbed audio WAV, and optional isolated clean BGM stem into synchronized players.
     fun loadMedia(
         videoUriString: String,
         dubbedAudioPath: String?,
@@ -163,6 +167,7 @@ class VoxDubPlayerController(
         applyVolumesAndParams()
     }
 
+    // Switches live monitor routing between Original, Dub+BGM, and Dub Only.
     fun setActiveTrack(track: ActiveAudioTrack) {
         _playbackState.value = _playbackState.value.copy(activeTrack = track)
         applyVolumesAndParams()
@@ -173,6 +178,7 @@ class VoxDubPlayerController(
         }
     }
 
+    // Applies real-time BGM mix level, live pitch shift, and lip-sync timing offset.
     fun updateModulation(bgmBalance: Float, pitch: Float, lipOffsetMs: Int) {
         this.bgmBalance = bgmBalance.coerceIn(0f, 1f)
         this.livePitch = pitch.coerceIn(0.75f, 1.35f)
@@ -184,6 +190,7 @@ class VoxDubPlayerController(
         }
     }
 
+    // Toggles synchronized play/pause across video, dubbed voice, and clean BGM players.
     fun togglePlayPause() {
         if (videoPlayer.isPlaying) {
             videoPlayer.pause()
@@ -200,6 +207,7 @@ class VoxDubPlayerController(
         }
     }
 
+    // Seeks video, dubbed voice (adjusted by lipOffsetMs), and clean BGM together.
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         videoPlayer.seekTo(clamped)

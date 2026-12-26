@@ -1,3 +1,6 @@
+// File: Mp4ExportManager.kt
+// Purpose: Uses Media3 Transformer to mux video frames with synthesized dubbed audio
+// and isolated clean BGM, then saves the final MP4 into Movies/VoxDub via MediaStore.
 package com.example.media
 
 import android.content.ContentValues
@@ -122,6 +125,7 @@ class Mp4ExportManager(private val context: Context) {
         }
     }
 
+    // Builds a diagonal channel gain matrix to scale mono or stereo BGM volume cleanly.
     @OptIn(UnstableApi::class)
     private fun createScaledMatrix(channels: Int, gain: Float): ChannelMixingMatrix {
         val matrix = FloatArray(channels * channels)
@@ -131,6 +135,7 @@ class Mp4ExportManager(private val context: Context) {
         return ChannelMixingMatrix(channels, channels, matrix)
     }
 
+    // Runs Media3 Transformer on the main looper while polling progress every 200ms.
     @OptIn(UnstableApi::class)
     private suspend fun runTransformerOnMainLooper(
         composition: Composition,
@@ -187,6 +192,7 @@ class Mp4ExportManager(private val context: Context) {
         }
     }
 
+    // Copies the exported MP4 into the device Gallery under Movies/VoxDub using MediaStore.
     private suspend fun saveFileToMoviesGallery(sourceFile: File, displayName: String): Uri =
         withContext(Dispatchers.IO) {
             val values = ContentValues().apply {

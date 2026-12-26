@@ -1,3 +1,6 @@
+// File: AppContainer.kt
+// Purpose: Manual dependency injection container that lazily creates and shares
+// repositories, AI services, audio DSP processors, media exporter, and GPU API client.
 package com.example.di
 
 import android.content.Context
@@ -12,17 +15,29 @@ import com.example.data.local.VoxDubDatabase
 import com.example.media.Mp4ExportManager
 import com.example.network.ColabWorkerClient
 
+// Holds application-scoped singletons without requiring Hilt/Dagger annotation processing.
 class AppContainer(context: Context) {
+    // Store applicationContext to prevent leaking Activity references.
     val appContext: Context = context.applicationContext
+    // Room database backing projects and dialogue cues.
     private val database by lazy { VoxDubDatabase.getInstance(appContext) }
 
+    // CRUD repository for dubbing projects and cue segments.
     val projectRepository by lazy { DubProjectRepository(database.dubDao()) }
+    // DataStore-backed user preferences (Colab URL, neural tuning, audio FX rack).
     val settingsRepository by lazy { SettingsRepository(appContext) }
+    // Video/audio telemetry, waveform extractor, and actor reference sampler.
     val metadataInspector by lazy { VideoMetadataInspector(appContext) }
+    // On-device Mid-Side / vocal-band BGM isolator that removes original actor voice.
     val bgmVocalSuppressor by lazy { BgmVocalSuppressor(appContext) }
+    // Firebase AI Logic Gemini multimodal script & emotion analyzer.
     val geminiDubbingService by lazy { GeminiDubbingService(appContext) }
+    // Option 1 local TTS synthesizer with caching, batching, DSP timber & FX rack.
     val onDeviceSynthesizer by lazy { OnDeviceDubSynthesizer(appContext) }
+    // Microphone WAV recorder for per-cue human ADR acting guides.
     val micGuideRecorder by lazy { MicGuideRecorder(appContext) }
+    // Media3 Transformer MP4 exporter saving dubbed videos to Movies/VoxDub.
     val mp4ExportManager by lazy { Mp4ExportManager(appContext) }
+    // Retrofit/OkHttp client talking to the Option 2 remote GPU cloning worker.
     val colabWorkerClient by lazy { ColabWorkerClient(appContext) }
 }

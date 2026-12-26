@@ -1,3 +1,6 @@
+// File: AppCheckInitializer.kt
+// Purpose: Configures Firebase App Check (Debug token / reCAPTCHA) before Gemini calls
+// and produces actionable debug-token setup errors on sideloaded debug builds.
 package com.example.ai
 
 import android.content.Context
@@ -19,6 +22,7 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+// Custom exception carrying Firebase debug token & project ID for guided UI recovery.
 class AppCheckSetupException(
     message: String,
     val debugToken: String? = null,
@@ -26,6 +30,7 @@ class AppCheckSetupException(
     cause: Throwable? = null
 ) : IllegalStateException(message, cause)
 
+// Installs the best available App Check provider factory at app startup.
 fun configureAppCheck(context: Context, intent: Intent?) {
     val appContext = context.applicationContext
     try {
@@ -86,6 +91,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     }
 }
 
+// Pre-flight guard verifying App Check returns a valid token before invoking Firebase AI Logic.
 suspend fun verifyAppCheckBeforeAiCall(context: Context) {
     val appContext = context.applicationContext
     val app = if (FirebaseApp.getApps(appContext).isEmpty()) {
@@ -131,6 +137,7 @@ suspend fun verifyAppCheckBeforeAiCall(context: Context) {
     }
 }
 
+// Suspends over Firebase Task callback to retrieve a single App Check token.
 private suspend fun fetchTokenOnce(
     appCheck: FirebaseAppCheck,
     forceRefresh: Boolean
@@ -149,6 +156,7 @@ private suspend fun fetchTokenOnce(
     }
 }
 
+// Reads the persisted local debug secret from Firebase's internal SharedPreferences.
 fun readLocalDebugSecret(context: Context, app: FirebaseApp = FirebaseApp.getInstance()): String? {
     return runCatching {
         val prefs = context.applicationContext.getSharedPreferences(

@@ -1,3 +1,6 @@
+// File: AudioFxRackCard.kt
+// Purpose: Material 3 Audio Effects Rack UI with Master Bypass, 6 studio presets,
+// Noise Reduction, Studio Reverb, Echo/Delay sliders, and 0-quota local FX re-bake action.
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility

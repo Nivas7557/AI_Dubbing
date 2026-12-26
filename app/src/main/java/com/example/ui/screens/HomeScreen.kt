@@ -1,3 +1,6 @@
+// File: HomeScreen.kt
+// Purpose: Main dashboard listing dubbing projects, hero banner metrics, Android Photo Picker
+// video import flow, usage guide dialog, and navigation to Dub Console / Colab Bridge.
 package com.example.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult

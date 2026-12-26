@@ -1,3 +1,6 @@
+// File: GeminiDubbingService.kt
+// Purpose: Uses Firebase AI Logic (Gemini multimodal) to analyze uploaded video/audio clips
+// and generate lip-timed, emotion-tagged dubbing cues with automatic model failover.
 package com.example.ai
 
 import android.content.Context
@@ -42,14 +45,17 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
+// Structured result returned by Gemini containing source language, speaker profile, and timed cues.
 data class GeminiDubbingAnalysis(
     val detectedSourceLanguage: String,
     val speakerVoiceSummary: String,
     val segments: List<DialogueSegmentEntity>
 )
 
+// Multimodal Gemini client producing structured JSON dubbing scripts via Firebase AI Logic.
 class GeminiDubbingService(private val context: Context) {
 
+    // Enforces strict JSON output matching DialogueSegmentEntity fields and 36 Navarasa emotions.
     private val dubbingSchema = Schema.obj(
         properties = mapOf(
             "detectedSourceLanguage" to Schema.string(
@@ -84,6 +90,7 @@ class GeminiDubbingService(private val context: Context) {
         )
     )
 
+    // Builds JSON generation config with the requested Gemini thinking budget.
     private fun buildConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = dubbingSchema
@@ -93,6 +100,7 @@ class GeminiDubbingService(private val context: Context) {
         }
     }
 
+    // Primary high-quality model for nuanced prosody splitting & emotion tagging.
     private val primaryModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -100,6 +108,7 @@ class GeminiDubbingService(private val context: Context) {
         )
     }
 
+    // Fast lightweight failover model used on timeouts or transient 429/503/504 errors.
     private val fallbackModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
@@ -107,6 +116,7 @@ class GeminiDubbingService(private val context: Context) {
         )
     }
 
+    // Returns true only for transient capacity/timeout failures worth retrying on fallbackModel.
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
@@ -122,6 +132,7 @@ class GeminiDubbingService(private val context: Context) {
         return false
     }
 
+    // Executes an AI call with bounded timeout and automatic failover to the backup model.
     private suspend fun <T> runWithFallback(
         block: suspend (GenerativeModel) -> T
     ): T {
@@ -139,6 +150,7 @@ class GeminiDubbingService(private val context: Context) {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
+    // Streams Gemini's multimodal analysis of video/audio bytes into timed dubbing cue entities.
     suspend fun analyzeAndGenerateLipTimedDub(
         projectId: Long,
         mediaBytes: ByteArray,
@@ -201,6 +213,7 @@ class GeminiDubbingService(private val context: Context) {
         return parseDubbingJson(projectId, rawJson, telemetry.durationMs)
     }
 
+    // Parses Gemini JSON output and clamps timestamps, pitch, speed, and energy into safe bounds.
     private fun parseDubbingJson(
         projectId: Long,
         jsonString: String,

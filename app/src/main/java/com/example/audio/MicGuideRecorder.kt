@@ -1,3 +1,6 @@
+// File: MicGuideRecorder.kt
+// Purpose: Records per-cue 24 kHz mono PCM WAV microphone acting guides (ADR takes)
+// for zero-quota Option 1 dubbing or driving Seed-VC emotion transfer in Option 2.
 package com.example.audio
 
 import android.annotation.SuppressLint
@@ -35,11 +38,13 @@ class MicGuideRecorder(private val context: Context) {
     private var activeTargetFile: File? = null
     private val pcmStream = ByteArrayOutputStream()
 
+    // Returns the internal app-storage file path for a cue's ADR WAV guide.
     fun getAdrFile(projectId: Long, segmentId: Long): File {
         val dir = File(context.filesDir, "adr_guides").apply { mkdirs() }
         return File(dir, "adr_p${projectId}_s${segmentId}.wav")
     }
 
+    // Builds a map of segmentId -> absolute WAV path for all existing ADR recordings.
     fun getExistingAdrMap(projectId: Long, segmentIds: List<Long>): Map<Long, String> {
         val map = mutableMapOf<Long, String>()
         segmentIds.forEach { segId ->
@@ -51,11 +56,13 @@ class MicGuideRecorder(private val context: Context) {
         return map
     }
 
+    // Deletes a recorded ADR guide take if present on disk.
     fun deleteAdrTake(projectId: Long, segmentId: Long): Boolean {
         val f = getAdrFile(projectId, segmentId)
         return if (f.exists()) f.delete() else false
     }
 
+    // Starts streaming 16-bit mono PCM audio from the mic on a background thread.
     @SuppressLint("MissingPermission")
     fun startRecording(projectId: Long, segmentId: Long): Result<File> = runCatching {
         if (isRecordingFlag.get()) {
@@ -106,10 +113,12 @@ class MicGuideRecorder(private val context: Context) {
         target
     }
 
+    // Stops recording on IO dispatcher and writes captured PCM frames to a WAV file.
     suspend fun stopRecordingAndSave(): File? = withContext(Dispatchers.IO) {
         stopAndSaveSync()
     }
 
+    // Thread-safe shutdown, thread join, and WAV save (ignores accidental <50ms taps).
     private fun stopAndSaveSync(): File? {
         if (!isRecordingFlag.compareAndSet(true, false)) {
             return activeTargetFile?.takeIf { it.exists() && it.length() > 100L }
@@ -138,6 +147,7 @@ class MicGuideRecorder(private val context: Context) {
         }
     }
 
+    // Releases native AudioRecord resources when the owning ViewModel is cleared.
     fun release() {
         isRecordingFlag.set(false)
         runCatching { recorder?.stop() }
@@ -145,6 +155,7 @@ class MicGuideRecorder(private val context: Context) {
         recorder = null
     }
 
+    // Prepends a 44-byte RIFF/WAVE header and writes raw 16-bit mono PCM samples.
     private fun writeWav(file: File, pcmData: ByteArray, sampleRate: Int) {
         val dataBytes = pcmData.size - (pcmData.size % 2)
         FileOutputStream(file).use { fos ->

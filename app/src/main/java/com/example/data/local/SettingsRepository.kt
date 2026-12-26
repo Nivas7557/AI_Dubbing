@@ -1,3 +1,6 @@
+// File: SettingsRepository.kt
+// Purpose: Persists user-level studio preferences in Jetpack DataStore, including
+// Option 2 GPU worker URL, defaults, neural engine timber tuning, and Audio FX rack settings.
 package com.example.data.local
 
 import android.content.Context
@@ -12,8 +15,10 @@ import com.example.domain.model.NeuralEngineTuning
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+// Singleton Preferences DataStore instance bound to Context.
 private val Context.studioDataStore by preferencesDataStore(name = "voxdub_settings")
 
+// Immutable snapshot of persisted global studio preferences.
 data class StudioSettings(
     val colabServerUrl: String = "",
     val defaultTargetLanguageCode: String = "en",
@@ -24,7 +29,9 @@ data class StudioSettings(
     val audioFxRack: AudioFxRackSettings = AudioFxRackSettings()
 )
 
+// Reads and writes StudioSettings safely using clamped values on DataStore.
 class SettingsRepository(private val context: Context) {
+    // Strongly typed DataStore preference keys.
     private object Keys {
         val COLAB_SERVER_URL = stringPreferencesKey("colab_server_url")
         val DEFAULT_TARGET_LANG = stringPreferencesKey("default_target_lang")
@@ -50,6 +57,7 @@ class SettingsRepository(private val context: Context) {
         val FX_ECHO_WET = floatPreferencesKey("fx_echo_wet")
     }
 
+    // Reactive Flow mapping raw DataStore entries into a typed StudioSettings object.
     val settings: Flow<StudioSettings> = context.studioDataStore.data.map { prefs ->
         StudioSettings(
             colabServerUrl = prefs[Keys.COLAB_SERVER_URL].orEmpty(),
@@ -81,24 +89,28 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
+    // Saves trimmed tunnel URL with trailing slashes removed for Retrofit baseUrl compatibility.
     suspend fun updateColabServerUrl(url: String) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.COLAB_SERVER_URL] = url.trim().trimEnd('/')
         }
     }
 
+    // Persists the default ISO language code for newly created dubbing projects.
     suspend fun updateDefaultTargetLanguage(code: String) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_TARGET_LANG] = code
         }
     }
 
+    // Persists whether users prefer Option 1 (Phone) or Option 2 (GPU Clone) by default.
     suspend fun updateDefaultEngineMode(modeName: String) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_ENGINE_MODE] = modeName
         }
     }
 
+    // Updates remote GPU worker toggles for visual lip-sync and BGM preservation.
     suspend fun updateColabOptions(enableVisualLipSync: Boolean, preserveOriginalBgm: Boolean) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.ENABLE_VISUAL_LIP_SYNC] = enableVisualLipSync
@@ -106,6 +118,7 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    // Clamps and saves neural timber & GPU diffusion tuning parameters.
     suspend fun updateNeuralTuning(tuning: NeuralEngineTuning) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.TIMBRE_WARMTH] = tuning.timbreWarmth.coerceIn(0f, 1f)
@@ -118,6 +131,7 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    // Clamps and saves Audio Effects Rack toggles and slider levels.
     suspend fun updateAudioFxRack(fx: AudioFxRackSettings) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.FX_ENABLED] = fx.enabled

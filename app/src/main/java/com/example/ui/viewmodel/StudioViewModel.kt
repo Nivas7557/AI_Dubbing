@@ -1,3 +1,6 @@
+// File: StudioViewModel.kt
+// Purpose: Activity-scoped ViewModel managing project list CRUD, video import telemetry,
+// default engine mode selection, and Option 2 remote GPU server health checks/settings.
 package com.example.ui.viewmodel
 
 import android.net.Uri

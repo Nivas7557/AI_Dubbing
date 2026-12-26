@@ -1,3 +1,6 @@
+// File: PlayerLabScreen.kt
+// Purpose: Dubbing Player Lab featuring a frozen video preview deck at the top and
+// bottom navigation tabs (Cues, Mixer, FX Rack, Pitch, Batch) for non-scrolling editing.
 package com.example.ui.screens
 
 import android.content.Intent

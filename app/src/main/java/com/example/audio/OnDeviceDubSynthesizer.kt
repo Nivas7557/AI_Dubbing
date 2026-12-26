@@ -1,3 +1,6 @@
+// File: OnDeviceDubSynthesizer.kt
+// Purpose: Option 1 synthesis engine combining batched Gemini Neural TTS, persistent SHA-256
+// caching, ADR mic overrides, offline Android TTS fallback, WSOLA speed warping, timber EQ, and FX rack.
 package com.example.audio
 
 import android.content.Context
@@ -87,6 +90,7 @@ private val FALLBACK_STATUS_REGEX = Regex("\\b(?:404|429|503|504)\\b")
  */
 class OnDeviceDubSynthesizer(private val context: Context) {
 
+    // Synthesizes all project dialogue cues into a single 24 kHz mono WAV track with FX rack applied.
     suspend fun synthesizeDubbedAudioTrack(
         projectId: Long,
         totalDurationMs: Long,
@@ -315,6 +319,7 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         outputFile
     }
 
+    // Picks a male/female Gemini voice using explicit override first, then female-first word-boundary regex.
     private fun resolveVoiceForSpeaker(
         speakerId: String,
         speakerVoiceSummary: String,

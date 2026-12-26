@@ -1,3 +1,6 @@
+// File: BgmVocalSuppressor.kt
+// Purpose: Extracts clean background music & ambience from the source video on-device
+// by suppressing center-panned speech (stereo Mid-Side) or vocal-band frequencies (mono).
 package com.example.audio
 
 import android.content.Context
@@ -39,6 +42,7 @@ data class BgmIsolationResult(
  */
 class BgmVocalSuppressor(private val context: Context) {
 
+    // Decodes source video audio, suppresses original actor dialogue, ducks during cues, and caches a mono WAV.
     suspend fun extractCleanBgmWav(
         projectId: Long,
         videoUriString: String,
@@ -272,6 +276,7 @@ class BgmVocalSuppressor(private val context: Context) {
         }
     }
 
+    // Writes a 16-bit mono PCM WAV file with a standard 44-byte RIFF header.
     private fun writeMonoWav(file: File, pcm: ShortArray, sampleRate: Int) {
         val dataSize = pcm.size * 2
         val byteRate = sampleRate * 2

@@ -1,3 +1,6 @@
+// File: Theme.kt
+// Purpose: Central Material 3 theme wrapper combining VoxDub's dark color scheme,
+// custom typography scale, and rounded shape hierarchy.
 package com.example.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,6 +10,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
+// Mapped Material 3 dark palette used across all screens.
 private val VoxDubDarkColorScheme = darkColorScheme(
     primary = TealWavePrimary,
     onPrimary = OnTealWave,
@@ -36,6 +40,7 @@ private val VoxDubDarkColorScheme = darkColorScheme(
     onError = OnCoralIntense
 )
 
+// Shared corner radii matching Material 3 container hierarchy.
 val VoxDubShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
@@ -43,6 +48,7 @@ val VoxDubShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+// Root theme composable wrapping app content.
 @Composable
 fun VoxDubTheme(
     content: @Composable () -> Unit

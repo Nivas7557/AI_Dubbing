@@ -1,5 +1,9 @@
+// File: ColabScriptProvider.kt
+// Purpose: Provides the copy-ready single-cell Python script for Option 2 remote GPU workers
+// (Colab / Kaggle / HuggingFace / PC) running Demucs, AI4Bharat IndicF5, Seed-VC & FFmpeg FX rack.
 package com.example.colab
 
+// Exposes the embedded Python server bootstrap script copied from ColabBridgeScreen.
 object ColabScriptProvider {
     val colabNotebookCellScript: String = """
 # ============================================================

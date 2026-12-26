@@ -1,8 +1,11 @@
+// File: Color.kt
+// Purpose: Defines the Obsidian Cinema dark studio color tokens (surface hierarchy,
+// brand teal, amber emotion highlights, coral alerts, and readable text shades).
 package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Obsidian Cinema Studio Palette
+// Obsidian Cinema Studio dark surface hierarchy
 val StudioBackground = Color(0xFF0B0E14)
 val StudioSurface = Color(0xFF121722)
 val StudioSurfaceContainer = Color(0xFF192130)

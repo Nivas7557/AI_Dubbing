@@ -1,3 +1,6 @@
+// File: Type.kt
+// Purpose: Loads bundled local TTF fonts (Space Grotesk, Plus Jakarta Sans, JetBrains Mono)
+// and configures the Material 3 Typography scale for headings, body text, and timestamps.
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
@@ -8,6 +11,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
+// Display & headline geometric sans font.
 val SpaceGroteskFontFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
     Font(R.font.space_grotesk, FontWeight.Medium),
@@ -15,6 +19,7 @@ val SpaceGroteskFontFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Bold)
 )
 
+// Readable body & button UI sans font.
 val PlusJakartaSansFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
     Font(R.font.plus_jakarta_sans, FontWeight.Medium),
@@ -22,11 +27,13 @@ val PlusJakartaSansFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Bold)
 )
 
+// Monospace font for timecodes, Hz readouts, and script snippets.
 val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
     Font(R.font.jetbrains_mono, FontWeight.Medium)
 )
 
+// Material 3 type scale mapping display/titles to Space Grotesk, body to Plus Jakarta, and labels to JetBrains Mono.
 val VoxDubTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = SpaceGroteskFontFamily,

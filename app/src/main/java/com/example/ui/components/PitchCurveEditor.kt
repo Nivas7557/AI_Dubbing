@@ -1,3 +1,6 @@
+// File: PitchCurveEditor.kt
+// Purpose: Interactive word-by-word pitch/speed/loudness curve editor drawn over real audio
+// waveforms, plus the NeuralEngineTuningCard for timber warmth, air, breath, and diffusion steps.
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke

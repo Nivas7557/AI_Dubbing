@@ -1,3 +1,6 @@
+// File: DubProjectViewModel.kt
+// Purpose: Project-scoped ViewModel orchestrating Gemini analysis, Option 1/2 dub synthesis,
+// clean BGM vocal suppression, ADR mic recording, Audio FX rack, batch edits, and MP4 export.
 package com.example.ui.viewmodel
 
 import android.net.Uri

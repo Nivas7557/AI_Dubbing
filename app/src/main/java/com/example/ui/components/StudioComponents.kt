@@ -1,3 +1,6 @@
+// File: StudioComponents.kt
+// Purpose: Shared Material 3 studio UI elements including status/emotion pills, live
+// waveform bar visualizer, DialogueCueCard (with mic ADR recorder), and cue edit dialog.
 package com.example.ui.components
 
 import androidx.compose.animation.core.LinearEasing

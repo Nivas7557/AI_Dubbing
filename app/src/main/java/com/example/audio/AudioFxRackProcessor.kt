@@ -1,3 +1,6 @@
+// File: AudioFxRackProcessor.kt
+// Purpose: Pure-Kotlin master DSP audio effects rack applying Noise Reduction,
+// warm feedback Echo/Delay, and Schroeder room Reverb to synthesized dub tracks.
 package com.example.audio
 
 import com.example.domain.model.AudioFxRackSettings
@@ -13,6 +16,7 @@ import kotlin.math.exp
  */
 object AudioFxRackProcessor {
 
+    // Runs enabled FX stages in series (NR -> Echo -> Reverb) on a copied FloatArray buffer.
     fun applyRack(
         input: FloatArray,
         sampleRate: Int,
@@ -189,6 +193,7 @@ object AudioFxRackProcessor {
         return out
     }
 
+    // Low-pass-damped comb filter building natural decaying room reflections.
     private class DampedCombFilter(
         size: Int,
         private val feedback: Float,
@@ -198,6 +203,7 @@ object AudioFxRackProcessor {
         private var index = 0
         private var filterStore = 0f
 
+        // Processes one sample and updates damped feedback delay line.
         fun process(input: Float): Float {
             val output = buffer[index]
             filterStore = output * (1f - damp) + filterStore * damp
@@ -208,6 +214,7 @@ object AudioFxRackProcessor {
         }
     }
 
+    // All-pass filter diffusing comb outputs into smooth, non-metallic reverb tails.
     private class AllPassFilter(
         size: Int,
         private val gain: Float
@@ -215,6 +222,7 @@ object AudioFxRackProcessor {
         private val buffer = FloatArray(size)
         private var index = 0
 
+        // Processes one sample preserving magnitude spectrum while scattering phase.
         fun process(input: Float): Float {
             val bufOut = buffer[index]
             val out = -input + bufOut

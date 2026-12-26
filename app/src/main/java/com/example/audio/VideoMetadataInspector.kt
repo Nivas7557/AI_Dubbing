@@ -1,3 +1,6 @@
+// File: VideoMetadataInspector.kt
+// Purpose: Inspects imported video specs, estimates speaker pitch & pauses, copies media
+// into app storage, extracts waveforms, prepares Gemini payloads, and captures actor ref WAVs.
 package com.example.audio
 
 import android.content.Context
@@ -24,8 +27,10 @@ import kotlin.math.sqrt
 private const val TAG = "VideoMetadataInspector"
 private const val MAX_GEMINI_INLINE_BYTES = 15 * 1024 * 1024 // Keep safely under 20MB limit
 
+// Utility class wrapping MediaMetadataRetriever, MediaExtractor, and MediaCodec helpers.
 class VideoMetadataInspector(private val context: Context) {
 
+    // Reads duration, resolution, FPS, audio presence, baseline vocal Hz, and pause count.
     suspend fun inspectVideo(uri: Uri): VideoTelemetry = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
         var durationMs = 0L
@@ -94,6 +99,7 @@ class VideoMetadataInspector(private val context: Context) {
         }
     }
 
+    // Copies a user-selected content URI into persistent app storage (filesDir/videos).
     suspend fun copyUriToAppStorage(uri: Uri, prefix: String = "src_video"): File =
         withContext(Dispatchers.IO) {
             val dir = File(context.filesDir, "videos").apply { mkdirs() }
@@ -106,6 +112,7 @@ class VideoMetadataInspector(private val context: Context) {
             outFile
         }
 
+    // Copies a content URI into temporary cache storage.
     suspend fun copyUriToCacheFile(uri: Uri, prefix: String = "input_video"): File =
         withContext(Dispatchers.IO) {
             val outFile = File(context.cacheDir, "${prefix}_${System.currentTimeMillis()}.mp4")
@@ -117,6 +124,7 @@ class VideoMetadataInspector(private val context: Context) {
             outFile
         }
 
+    // Extracts normalized dubbed & reference waveform bars for the Pitch Curve Editor canvas.
     suspend fun extractSegmentWaveform(
         dubbedAudioPath: String?,
         colabVideoPath: String?,
@@ -149,6 +157,7 @@ class VideoMetadataInspector(private val context: Context) {
         )
     }
 
+    // Fast-reads a time slice directly from a 16-bit PCM WAV file into waveform bars.
     private fun readWavWaveformBars(
         wavFile: File,
         startMs: Long,
@@ -192,6 +201,7 @@ class VideoMetadataInspector(private val context: Context) {
         emptyList()
     }
 
+    // Decodes a compressed video audio window into normalized amplitude bars via MediaCodec.
     private fun decodeVideoAudioWindowBars(
         uri: Uri,
         startMs: Long,
@@ -298,6 +308,7 @@ class VideoMetadataInspector(private val context: Context) {
         }
     }
 
+    // Aggregates raw amplitudes into normalized 0.06..1.0 bars blending peak & RMS energy.
     private fun bucketizeNormalized(magnitudes: FloatArray, bucketCount: Int): List<Float> {
         if (magnitudes.isEmpty() || bucketCount <= 0) return emptyList()
         val rawBuckets = FloatArray(bucketCount) { b ->
@@ -391,6 +402,7 @@ class VideoMetadataInspector(private val context: Context) {
     }
 
 
+    // Queries the byte length of a content/file URI without loading it into memory.
     private fun queryUriSize(uri: Uri): Long {
         return try {
             context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
@@ -401,6 +413,7 @@ class VideoMetadataInspector(private val context: Context) {
         }
     }
 
+    // Fallback frame-rate reader when MediaMetadataRetriever omits capture framerate.
     private fun readFrameRateFromExtractor(uri: Uri): Float {
         val extractor = MediaExtractor()
         return try {
@@ -422,6 +435,7 @@ class VideoMetadataInspector(private val context: Context) {
 
     private data class AcousticStats(val pitchHz: Float, val pauseCount: Int)
 
+    // Scans up to 15s of audio to estimate median speaking pitch (Hz) and natural pause count.
     private fun analyzeAudioAcoustics(uri: Uri): AcousticStats {
         return try {
             val samples = decodeAudioSamples(uri, maxDurationMs = 15_000L, targetRate = 16_000)
@@ -635,6 +649,7 @@ class VideoMetadataInspector(private val context: Context) {
         return baos.toByteArray()
     }
 
+    // Maps median fundamental frequency (Hz) to a human-readable vocal range label.
     private fun classifyVoiceProfile(pitchHz: Float): String {
         val rounded = pitchHz.roundToInt()
         return when {

@@ -1,3 +1,6 @@
+// File: DubConsoleScreen.kt
+// Purpose: Project setup & synthesis screen with Option 1 vs Option 2 engine selector,
+// actor voice sample extractor, language chips, Gemini script analyzer, and cue editor.
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke

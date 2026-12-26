@@ -1,3 +1,6 @@
+// File: ColabBridgeScreen.kt
+// Purpose: Option 2 remote GPU bridge configuration screen for testing tunnel URLs,
+// toggling lip-sync/BGM preservation, and copying the single-cell Python worker script.
 package com.example.ui.screens
 
 import android.content.ClipData

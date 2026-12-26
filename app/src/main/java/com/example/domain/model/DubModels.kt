@@ -1,7 +1,11 @@
+// File: DubModels.kt
+// Purpose: Central domain models, enums, presets, and serialization helpers shared across
+// UI, ViewModels, Room storage, DSP engines, and Colab GPU API payloads.
 package com.example.domain.model
 
 import java.util.Locale
 
+// Available dubbing pipelines: Option 1 (phone instant) vs Option 2 (remote GPU 1:1 cloning).
 enum class DubEngineMode(val displayName: String, val subtitle: String, val optionBadge: String) {
     ON_DEVICE_GEMINI(
         displayName = "Option 1 • Phone Instant (Gemini + ADR)",
@@ -15,12 +19,14 @@ enum class DubEngineMode(val displayName: String, val subtitle: String, val opti
     )
 }
 
+// Gender filter tabs used inside the voice persona dropdown picker.
 enum class VoiceGender(val label: String) {
     AUTO("Auto"),
     FEMALE("Female"),
     MALE("Male")
 }
 
+// Gemini Neural studio voice personas mapped to API voice names and genders.
 enum class StudioVoicePersona(
     val displayName: String,
     val toneLabel: String,
@@ -58,6 +64,7 @@ enum class StudioVoicePersona(
     }
 }
 
+// Parsed summary displayed in the friendly QuotaLimitBannerCard when API limits trigger.
 data class QuotaLimitInfo(
     val modelName: String,
     val dailyLimit: Int?,
@@ -69,6 +76,7 @@ private val QUOTA_LIMIT_REGEX = Regex("limit:\\s*(\\d+)", RegexOption.IGNORE_CAS
 private val QUOTA_MODEL_REGEX = Regex("model:\\s*([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE)
 private val QUOTA_RETRY_REGEX = Regex("retry in\\s+([0-9hms.]+)", RegexOption.IGNORE_CASE)
 
+// Detects HTTP 429 / free-tier quota errors and extracts model name, daily limit, and retry ETA.
 fun parseQuotaLimitError(rawMessage: String): QuotaLimitInfo? {
     val low = rawMessage.lowercase(Locale.US)
     val isQuota = "quota" in low || "rate limit" in low || "429" in low || "resource_exhausted" in low
@@ -96,6 +104,7 @@ fun parseQuotaLimitError(rawMessage: String): QuotaLimitInfo? {
     )
 }
 
+// Lifecycle status badge shown on Home and Dub Console project cards.
 enum class ProjectStatus(val label: String) {
     DRAFT("Draft"),
     ANALYZING("Analyzing"),
@@ -105,6 +114,7 @@ enum class ProjectStatus(val label: String) {
     FAILED("Failed")
 }
 
+// Classical 9 acting emotions (Navarasa), each grouping 4 nuanced vocal shades (36 total).
 enum class RasaCategory(val title: String, val subtitle: String) {
     SHANTA("Shanta", "Calm & Stoic"),
     SHRINGARA("Shringara", "Love & Whisper"),
@@ -194,6 +204,7 @@ enum class EmotionTag(
     }
 }
 
+// Supported dubbing output languages with BCP-47 locale tags and ISO codes.
 enum class DubLanguage(val displayName: String, val localeTag: String, val isoCode: String) {
     ENGLISH("English", "en-US", "en"),
     TELUGU("Telugu", "te-IN", "te"),
@@ -215,6 +226,7 @@ enum class DubLanguage(val displayName: String, val localeTag: String, val isoCo
     }
 }
 
+// Extracted acoustic and video metadata passed into Gemini analysis.
 data class VideoTelemetry(
     val durationMs: Long,
     val width: Int,
@@ -226,12 +238,14 @@ data class VideoTelemetry(
     val detectedPausesCount: Int
 )
 
+// Normalized waveform bar amplitudes rendered behind the pitch curve editor.
 data class SegmentWaveformData(
     val primaryBars: List<Float> = emptyList(),
     val referenceBars: List<Float> = emptyList(),
     val hasDubAudio: Boolean = false
 )
 
+// Real-time mixer parameters controlling live pitch, throat depth, BGM volume, and lip offset.
 data class ModulationSettings(
     val pitchShift: Float = 1.0f,
     val throatDepth: Float = 0.0f,
@@ -239,6 +253,7 @@ data class ModulationSettings(
     val lipOffsetMs: Int = 0
 )
 
+// Studio Audio Effects Rack state persisted in DataStore and shared by local DSP & GPU FFmpeg.
 data class AudioFxRackSettings(
     val enabled: Boolean = true,
     val noiseReductionEnabled: Boolean = true,
@@ -251,6 +266,7 @@ data class AudioFxRackSettings(
     val echoFeedback: Float = 0.32f,
     val echoWetMix: Float = 0.18f
 ) {
+    // Counts how many FX modules are currently turned on with non-zero strength/mix.
     val activeModuleCount: Int
         get() = if (!enabled) 0 else {
             (if (noiseReductionEnabled && noiseReductionStrength > 0.02f) 1 else 0) +
@@ -259,6 +275,7 @@ data class AudioFxRackSettings(
         }
 }
 
+// One-tap studio FX rack presets covering dry podcast, cinema room, epic hall, and cave drama.
 enum class AudioFxPreset(
     val displayName: String,
     val settings: AudioFxRackSettings
@@ -439,6 +456,7 @@ enum class WordContourShape(val label: String, val hint: String) {
             entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: STEADY
     }
 
+// Evaluates normalized interpolation progress (0..1) using the chosen curve shape.
     fun eval(tRaw: Float): Float {
         val t = tRaw.coerceIn(0f, 1f)
         return when (this) {
@@ -455,6 +473,7 @@ enum class WordContourShape(val label: String, val hint: String) {
     }
 }
 
+// Per-word keyframe holding start/end pitch, loudness, speed, vocal effect, and interpolation curve.
 data class WordInflectionPoint(
     val wordIndex: Int,
     val word: String,
@@ -469,6 +488,7 @@ data class WordInflectionPoint(
     val contourShape: WordContourShape = WordContourShape.STEADY
 )
 
+// Generates default word-level inflection keyframes seeded from the segment's emotion and sliders.
 fun buildDefaultWordInflections(
     text: String,
     emotion: EmotionTag,
@@ -515,6 +535,7 @@ fun buildDefaultWordInflections(
     }
 }
 
+// Serializes word inflection keyframes into compact JSON stored in Room.
 fun encodeWordInflections(points: List<WordInflectionPoint>): String {
     if (points.isEmpty()) return ""
     val arr = org.json.JSONArray()
@@ -536,6 +557,7 @@ fun encodeWordInflections(points: List<WordInflectionPoint>): String {
     return arr.toString()
 }
 
+// Parses persisted JSON inflection curves and safely aligns them with current edited text words.
 fun decodeWordInflections(
     json: String,
     fallbackText: String,
@@ -593,6 +615,7 @@ fun decodeWordInflections(
     }
 }
 
+// Formats milliseconds as MM:SS.t (e.g. 01:08.4) for timeline cues and player readouts.
 fun formatTimestampMs(ms: Long): String {
     val safe = ms.coerceAtLeast(0L)
     val totalSeconds = safe / 1000L

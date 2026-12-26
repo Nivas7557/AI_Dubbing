@@ -1,3 +1,6 @@
+// File: NavarasaBatchComponents.kt
+// Purpose: Reusable UI components for the tabbed Male/Female/Auto voice persona dropdown,
+// quota-limit recovery banner, 36-emotion Navarasa picker dialog, and Batch Master card.
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
