@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.data.local.DialogueSegmentEntity
 import com.example.domain.model.DubLanguage
@@ -47,7 +48,7 @@ data class GeminiDubbingAnalysis(
     val segments: List<DialogueSegmentEntity>
 )
 
-class GeminiDubbingService {
+class GeminiDubbingService(private val context: Context) {
 
     private val dubbingSchema = Schema.obj(
         properties = mapOf(
@@ -161,6 +162,8 @@ class GeminiDubbingService {
             5. Capture emotional shifts (INTENSE, ANGRY, WHISPER, DRAMATIC, HAPPY, SAD, NEUTRAL), pitchScale (0.75..1.30), speakingRate (0.80..1.30), pauseBeforeMs, and energyLevel (0.2..1.0).
             6. If the clip has little or no speech, still return at least 1 segment describing or narrating the scene within [0, ${minOf(telemetry.durationMs, 4000L)}].
         """.trimIndent()
+
+        verifyAppCheckBeforeAiCall(context)
 
         val requestContent = content {
             inlineData(mediaBytes, mimeType)

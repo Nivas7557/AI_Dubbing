@@ -17,7 +17,7 @@ class AppContainer(context: Context) {
     val projectRepository by lazy { DubProjectRepository(database.dubDao()) }
     val settingsRepository by lazy { SettingsRepository(appContext) }
     val metadataInspector by lazy { VideoMetadataInspector(appContext) }
-    val geminiDubbingService by lazy { GeminiDubbingService() }
+    val geminiDubbingService by lazy { GeminiDubbingService(appContext) }
     val onDeviceSynthesizer by lazy { OnDeviceDubSynthesizer(appContext) }
     val mp4ExportManager by lazy { Mp4ExportManager(appContext) }
     val colabWorkerClient by lazy { ColabWorkerClient(appContext) }

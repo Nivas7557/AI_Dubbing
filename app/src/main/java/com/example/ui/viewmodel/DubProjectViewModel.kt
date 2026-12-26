@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.ai.AppCheckSetupException
 import com.example.data.local.DialogueSegmentEntity
 import com.example.data.local.DubProjectEntity
 import com.example.data.local.StudioSettings
@@ -34,7 +35,11 @@ private const val TAG = "DubProjectViewModel"
 sealed interface PipelineUiState {
     data object Idle : PipelineUiState
     data class Working(val stage: String, val progressPercent: Int) : PipelineUiState
-    data class Error(val message: String) : PipelineUiState
+    data class Error(
+        val message: String,
+        val debugToken: String? = null,
+        val firebaseProjectId: String? = null
+    ) : PipelineUiState
 }
 
 class DubProjectViewModel(
@@ -247,7 +252,12 @@ class DubProjectViewModel(
                 container.projectRepository.updateProject(
                     latest.copy(status = ProjectStatus.FAILED.name, errorMessage = msg)
                 )
-                _pipelineState.value = PipelineUiState.Error(msg)
+                val appCheckErr = e as? AppCheckSetupException
+                _pipelineState.value = PipelineUiState.Error(
+                    message = msg,
+                    debugToken = appCheckErr?.debugToken,
+                    firebaseProjectId = appCheckErr?.firebaseProjectId
+                )
             }
         }
     }

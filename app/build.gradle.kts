@@ -16,8 +16,11 @@ android {
         applicationId = "shree.audio.aidubbing"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val ciBuildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull()
+        ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        ?: 1
+    versionCode = ciBuildNumber
+    versionName = "0.0.$ciBuildNumber"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
