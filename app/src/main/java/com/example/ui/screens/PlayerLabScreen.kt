@@ -28,16 +28,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ShowChart
-import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.Tune
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -90,11 +84,11 @@ private enum class StudioTab(
     val label: String,
     val icon: ImageVector
 ) {
-    CUES("Cues", Icons.Rounded.Subtitles),
-    MIXER("Mixer", Icons.Rounded.Tune),
-    FX("FX Rack", Icons.Rounded.GraphicEq),
-    PITCH("Pitch", Icons.Rounded.ShowChart),
-    BATCH("Batch", Icons.Rounded.LibraryAddCheck)
+    CUES("Cues", StudioIcons.Subtitles),
+    MIXER("Mixer", StudioIcons.Tune),
+    FX("FX Rack", StudioIcons.GraphicEq),
+    PITCH("Pitch", StudioIcons.ShowChart),
+    BATCH("Batch", StudioIcons.LibraryAddCheck)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -198,7 +192,7 @@ fun PlayerLabScreen(
                                 .testTag("rerender_audio_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoFixHigh,
+                                imageVector = StudioIcons.AutoFixHigh,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -217,7 +211,7 @@ fun PlayerLabScreen(
                             .testTag("export_mp4_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Download,
+                            imageVector = StudioIcons.Download,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -432,10 +426,31 @@ fun PlayerLabScreen(
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.padding(16.dp)
                                         ) {
-                                            Text(
-                                                text = "Live Voice & Clean BGM Mixer",
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "Live Voice & Clean BGM Mixer",
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        viewModel.updateBgmBalance(0.35f)
+                                                        viewModel.updatePitchShift(1.0f)
+                                                        viewModel.updateThroatDepth(0f)
+                                                        viewModel.updateLipOffsetMs(0)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                                    shape = RoundedCornerShape(50),
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .testTag("mixer_reset_button")
+                                                ) {
+                                                    Text("Reset", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
                                             ModulationSliderRow(
                                                 label = "Clean BGM Level (No Original Voice)",
                                                 valueLabel = "${(modulation.bgmBalance * 100).toInt()}%",

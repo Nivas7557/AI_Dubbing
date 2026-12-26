@@ -19,12 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.SurroundSound
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -87,7 +82,7 @@ fun AudioFxRackCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = StudioIcons.GraphicEq,
                         contentDescription = null,
                         tint = if (settings.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
@@ -168,7 +163,7 @@ fun AudioFxRackCard(
             ) {
                 // Module 1: Noise Reduction
                 FxRackModule(
-                    icon = Icons.Rounded.CleaningServices,
+                    icon = StudioIcons.CleaningServices,
                     title = "Noise Reduction",
                     subtitle = "Rumble high-pass, soft gate & hiss dampener",
                     enabled = settings.noiseReductionEnabled,
@@ -193,7 +188,7 @@ fun AudioFxRackCard(
 
                 // Module 2: Studio Reverb
                 FxRackModule(
-                    icon = Icons.Rounded.SurroundSound,
+                    icon = StudioIcons.SurroundSound,
                     title = "Studio Reverb",
                     subtitle = "Schroeder multi-tap room acoustics",
                     enabled = settings.reverbEnabled,
@@ -229,7 +224,7 @@ fun AudioFxRackCard(
 
                 // Module 3: Echo / Delay
                 FxRackModule(
-                    icon = Icons.Rounded.Repeat,
+                    icon = StudioIcons.Repeat,
                     title = "Echo / Delay",
                     subtitle = "Warm analog-damped feedback delay",
                     enabled = settings.echoEnabled,
@@ -286,7 +281,7 @@ fun AudioFxRackCard(
                     .testTag("apply_fx_rack_button")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AutoFixHigh,
+                    imageVector = StudioIcons.AutoFixHigh,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )

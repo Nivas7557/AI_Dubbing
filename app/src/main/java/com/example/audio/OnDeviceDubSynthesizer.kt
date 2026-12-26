@@ -54,12 +54,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import java.security.MessageDigest
-import java.util.UUID
-import kotlin.coroutines.resume
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 private const val TAG = "NeuralDubSynth"
 private const val OUTPUT_SAMPLE_RATE = 24000
@@ -229,16 +224,16 @@ class OnDeviceDubSynthesizer(
                 val batchTexts = uncachedForGemini.map { cue ->
                     val slot = slotByIndex[cue.index]
                     val windowSec = ((slot?.availableDurationMs ?: (cue.segment.endMs - cue.segment.startMs))
-                        .coerceAtLeast(450L)) / 1000f
-                    // Gentle rate guidance (never rushes >1.28x so Telugu syllables remain crystal clear!).
+                        .coerceAtLeast(500L)) / 1000f
+                    // Gentle rate guidance (never rushes >1.22x so every Telugu word speaks cleanly).
                     val adaptiveRate = computeAdaptiveOfflineRate(
                         text = cue.cleanText,
                         language = targetLanguage,
                         availableWindowSec = windowSec
-                    ).coerceIn(0.95f, 1.24f)
-                    pitchMap[cue.index] = (cue.segment.pitchScale * modulationProfile.pitchRatio).coerceIn(0.68f, 1.55f)
+                    ).coerceIn(0.95f, 1.22f)
+                    pitchMap[cue.index] = (cue.segment.pitchScale * modulationProfile.pitchRatio).coerceIn(0.70f, 1.48f)
                     rateMap[cue.index] = (cue.segment.speakingRate * modulationProfile.speedMultiplier * adaptiveRate)
-                        .coerceIn(0.85f, 1.30f)
+                        .coerceIn(0.85f, 1.26f)
                     cue.index to cue.cleanText
                 }
                 val baseDone = audioByIndex.size
@@ -349,9 +344,9 @@ class OnDeviceDubSynthesizer(
                     .coerceIn(placementStartSample + 1, totalSamples)
                 val maxAllowedSamples = (windowEndSample - placementStartSample).coerceAtLeast(1200)
 
-                // Align cleanly into the frame slot using gentle WSOLA (up to 1.48x max, NEVER hard-truncating words).
-                val (fitted, fittedBounds) = if (warped.size > (maxAllowedSamples * 1.04).toInt()) {
-                    val minStretchedSamples = (warped.size / 1.48).toInt().coerceAtLeast(1200)
+                // Align cleanly into the frame slot using gentle WSOLA (up to 1.38x max, NEVER hard-truncating words).
+                val (fitted, fittedBounds) = if (warped.size > (maxAllowedSamples * 1.05).toInt()) {
+                    val minStretchedSamples = (warped.size / 1.38).toInt().coerceAtLeast(1200)
                     val targetLen = maxOf(maxAllowedSamples, minStretchedSamples)
                         .coerceAtMost((totalSamples - placementStartSample).coerceAtLeast(1200))
                     val compressed = wsolaTimeCompress(warped, targetLen)
@@ -510,62 +505,7 @@ class OnDeviceDubSynthesizer(
         val ratio = estimatedSec / availableWindowSec
         return when {
             ratio <= 1.02f -> 1.0f
-            else -> ratio.coerceIn(1.0f, 1.72f)
-        }
-    }
-
-    private suspend fun synthesizeWithAndroidOfflineTts(
-        text: String,
-        language: DubLanguage,
-        pitch: Float,
-        rate: Float
-    ): FloatArray = suspendCancellableCoroutine { cont ->
-        val tmpWav = File(context.cacheDir, "offline_tts_${UUID.randomUUID()}.wav")
-        var ttsRef: TextToSpeech? = null
-        ttsRef = TextToSpeech(context) { status ->
-            val engine = ttsRef
-            if (status != TextToSpeech.SUCCESS || engine == null) {
-                engine?.shutdown()
-                if (cont.isActive) cont.resume(FloatArray(0))
-                return@TextToSpeech
-            }
-            val locale = Locale.forLanguageTag(language.localeTag)
-            engine.language = locale
-            engine.setPitch(pitch.coerceIn(0.60f, 1.60f))
-            engine.setSpeechRate(rate.coerceIn(0.65f, 1.85f))
-            val uttId = UUID.randomUUID().toString()
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) {
-                    val samples = runCatching {
-                        if (tmpWav.exists()) readWavMonoFloat(tmpWav.readBytes()) else FloatArray(0)
-                    }.getOrDefault(FloatArray(0))
-                    runCatching { tmpWav.delete() }
-                    engine.shutdown()
-                    if (cont.isActive) cont.resume(samples)
-                }
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    runCatching { tmpWav.delete() }
-                    engine.shutdown()
-                    if (cont.isActive) cont.resume(FloatArray(0))
-                }
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    runCatching { tmpWav.delete() }
-                    engine.shutdown()
-                    if (cont.isActive) cont.resume(FloatArray(0))
-                }
-            })
-            val res = engine.synthesizeToFile(text, null, tmpWav, uttId)
-            if (res != TextToSpeech.SUCCESS) {
-                runCatching { tmpWav.delete() }
-                engine.shutdown()
-                if (cont.isActive) cont.resume(FloatArray(0))
-            }
-        }
-        cont.invokeOnCancellation {
-            runCatching { ttsRef?.stop(); ttsRef?.shutdown() }
-            runCatching { tmpWav.delete() }
+            else -> ratio.coerceIn(1.0f, 1.50f)
         }
     }
 

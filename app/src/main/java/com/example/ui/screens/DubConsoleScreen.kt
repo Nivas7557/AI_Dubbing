@@ -27,12 +27,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,10 +53,11 @@ import androidx.compose.ui.Modifier
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.material.icons.rounded.ContentCopy
+
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -194,7 +192,7 @@ fun DubConsoleScreen(
                             .height(48.dp)
                             .testTag("synthesize_dub_button")
                     ) {
-                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             if (selectedMode == DubEngineMode.COLAB_GPU_PRO) {
@@ -221,6 +219,25 @@ fun DubConsoleScreen(
                     .fillMaxSize()
                     .widthIn(max = 640.dp)
             ) {
+                // Interactive 4-Step Studio Progress Strip
+                item {
+                    val stepDone1 = true
+                    val stepDone2 = true
+                    val stepDone3 = segments.isNotEmpty()
+                    val stepDone4 = status == ProjectStatus.READY
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        ConsoleStepPill("1. Audio Ready", stepDone1)
+                        ConsoleStepPill("2. ${targetLanguage.displayName}", stepDone2)
+                        ConsoleStepPill("3. ${segments.size} Cues", stepDone3)
+                        ConsoleStepPill("4. Dub Mix", stepDone4)
+                    }
+                }
+
                 // Acoustic Speaker Profile Card
                 item {
                     Card(
@@ -229,14 +246,31 @@ fun DubConsoleScreen(
                         shape = MaterialTheme.shapes.medium
                     ) {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(14.dp)
                         ) {
-                            Text(
-                                text = "Detected Speaker Acoustic Profile",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Extracted Audio Profile",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "${currentProject.detectedPitchHz.toInt()} Hz • ${currentProject.fps.toInt()} FPS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = currentProject.voiceProfileSummary.ifBlank {
                                     "Baseline pitch ~${currentProject.detectedPitchHz.toInt()} Hz"
@@ -244,7 +278,7 @@ fun DubConsoleScreen(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text(
-                                text = "Source: ${currentProject.sourceLanguage} • Pitch Baseline: ${currentProject.detectedPitchHz.toInt()} Hz",
+                                text = "Audio-first VAD locks translated dialogue onto real speech bursts & pauses (${currentProject.sourceLanguage} -> ${targetLanguage.displayName}).",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -294,7 +328,7 @@ fun DubConsoleScreen(
                                     shape = RoundedCornerShape(50),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                 ) {
-                                    Icon(Icons.Rounded.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(StudioIcons.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Link Free GPU", style = MaterialTheme.typography.labelSmall)
                                 }
@@ -349,11 +383,58 @@ fun DubConsoleScreen(
                                 autoLabel = "Auto Match (Gender & Pitch)",
                                 testTagPrefix = "console_voice"
                             )
-                            Text(
-                                text = "Tip: Batches up to 6 cues per API call (5–10× less quota). Or tap 'Mic ADR' on any cue below for 0-quota human acting!",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Use Zero-Quota Offline Engine",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Text(
+                                            text = "Runs local ONNX Brain / Minor TTS (0 API quota)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = settings.preferBuiltInMinorEngine,
+                                        onCheckedChange = viewModel::updatePreferBuiltInMinorEngine,
+                                        modifier = Modifier.testTag("console_switch_offline_engine")
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Tip: Batches up to 6 cues per call, or tap 'Mic ADR' below for 0-quota human voice.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = onOpenSettings,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("console_open_models_button")
+                                ) {
+                                    Icon(StudioIcons.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Models")
+                                }
+                            }
                         } else {
                             Spacer(modifier = Modifier.height(6.dp))
                             Card(
@@ -415,7 +496,7 @@ fun DubConsoleScreen(
                             .height(50.dp)
                             .testTag("analyze_dub_button")
                     ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(StudioIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             if (segments.isEmpty()) {
@@ -481,7 +562,7 @@ fun DubConsoleScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        imageVector = StudioIcons.ErrorOutline,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
@@ -506,7 +587,10 @@ fun DubConsoleScreen(
                                         )
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                                    ) {
                                         FilledTonalButton(
                                             onClick = {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -514,20 +598,44 @@ fun DubConsoleScreen(
                                                     ClipData.newPlainText("Firebase Debug Token", err.debugToken)
                                                 )
                                                 scope.launch {
-                                                    snackbarHostState.showSnackbar("Debug Token copied! Paste in Firebase Console -> App Check.")
+                                                    snackbarHostState.showSnackbar("Debug Token copied! Register in Firebase Console -> App Check.")
                                                 }
                                             },
-                                            modifier = Modifier.testTag("copy_appcheck_token_button")
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("copy_appcheck_token_button")
                                         ) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(StudioIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Copy Debug Token")
+                                            Text("Copy Token")
                                         }
 
-                                        OutlinedButton(onClick = onOpenColabBridge) {
-                                            Icon(Icons.Rounded.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        if (segments.isNotEmpty()) {
+                                            Button(
+                                                onClick = {
+                                                    viewModel.synthesizeDubTrack(
+                                                        mode = DubEngineMode.ON_DEVICE_GEMINI,
+                                                        useOfflineFallback = true,
+                                                        onReady = onOpenPlayerLab
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("appcheck_offline_fallback_button")
+                                            ) {
+                                                Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Dub Offline")
+                                            }
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = onOpenColabBridge,
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Icon(StudioIcons.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Use Colab GPU")
+                                            Text("Colab GPU")
                                         }
                                     }
                                 }
@@ -571,5 +679,24 @@ fun DubConsoleScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConsoleStepPill(label: String, active: Boolean) {
+    Surface(
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        shape = RoundedCornerShape(50)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
     }
 }

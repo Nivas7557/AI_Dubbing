@@ -40,18 +40,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WarningAmber
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -106,9 +97,9 @@ private enum class ColabBridgeTab(
     val icon: ImageVector,
     val testTag: String
 ) {
-    CONNECT("Connect", Icons.Rounded.Link, "colab_tab_connect"),
-    SCRIPT("Script", Icons.Rounded.Code, "colab_tab_script"),
-    MODELS("Models", Icons.Rounded.Memory, "colab_tab_models")
+    CONNECT("Connect", StudioIcons.Link, "colab_tab_connect"),
+    SCRIPT("Script", StudioIcons.Code, "colab_tab_script"),
+    MODELS("Models", StudioIcons.Memory, "colab_tab_models")
 }
 
 // Opens a URL in the device's default browser tab so Google OAuth works natively.
@@ -138,13 +129,15 @@ private fun readClipboardText(context: Context): String {
 }
 
 // Copies the Python worker cell script to clipboard.
-private fun copyColabScript(context: Context) {
+private fun copyColabScript(context: Context, oneLiner: Boolean = false) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val payload = if (oneLiner) {
+        ColabScriptProvider.buildSafeOneLiner()
+    } else {
+        ColabScriptProvider.colabNotebookCellScript
+    }
     clipboard.setPrimaryClip(
-        ClipData.newPlainText(
-            "VoxDub Colab Server",
-            ColabScriptProvider.colabNotebookCellScript
-        )
+        ClipData.newPlainText("VoxDub Colab Server", payload)
     )
 }
 
@@ -174,10 +167,18 @@ fun ColabBridgeScreen(
     }
 
     val handleCopyScript: () -> Unit = {
-        copyColabScript(context)
+        copyColabScript(context, oneLiner = false)
         scriptCopiedOnce = true
         scope.launch {
             snackbarHostState.showSnackbar("Copied! In Colab tap + Code (NOT + Text), paste, then tap Play [ ].")
+        }
+    }
+
+    val handleCopyOneLiner: () -> Unit = {
+        copyColabScript(context, oneLiner = true)
+        scriptCopiedOnce = true
+        scope.launch {
+            snackbarHostState.showSnackbar("Safe 1-Line launcher copied! Paste into a + Code [ ] cell in Colab.")
         }
     }
 
@@ -331,6 +332,7 @@ fun ColabBridgeScreen(
                         ColabBridgeTab.SCRIPT -> ScriptTabContent(
                             scriptCopiedOnce = scriptCopiedOnce,
                             onCopyScript = handleCopyScript,
+                            onCopyOneLiner = handleCopyOneLiner,
                             onOpenColab = { launchColab(savedNotebookShortcut.ifBlank { DEFAULT_COLAB_NEW_URL }) }
                         )
 
@@ -416,7 +418,7 @@ private fun QuickBridgeActionBar(
                     .testTag("open_colab_browser_button")
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    imageVector = StudioIcons.OpenInNew,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
@@ -437,7 +439,7 @@ private fun QuickBridgeActionBar(
                     .testTag("quick_copy_script_button")
             ) {
                 Icon(
-                    imageVector = if (scriptCopiedOnce) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                    imageVector = if (scriptCopiedOnce) Icons.Rounded.CheckCircle else StudioIcons.ContentCopy,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
@@ -506,7 +508,7 @@ private fun ConnectTabContent(
                             modifier = Modifier.padding(12.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
+                                imageVector = StudioIcons.WarningAmber,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.size(20.dp)
@@ -526,7 +528,7 @@ private fun ConnectTabContent(
                                             .testTag("reopen_saved_notebook_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            imageVector = StudioIcons.OpenInNew,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
@@ -555,7 +557,7 @@ private fun ConnectTabContent(
                         .testTag("paste_colab_url_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentPaste,
+                        imageVector = StudioIcons.ContentPaste,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -621,7 +623,7 @@ private fun SetupJourneyCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
+                    imageVector = StudioIcons.AutoAwesome,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
@@ -758,7 +760,7 @@ private fun DefaultEngineSelectorCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Tune,
+                    imageVector = StudioIcons.Tune,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
@@ -794,7 +796,7 @@ private fun DefaultEngineSelectorCard(
                         modifier = Modifier.padding(12.dp)
                     ) {
                         Icon(
-                            imageVector = if (isDefault) Icons.Rounded.CheckCircle else Icons.Rounded.CloudDone,
+                            imageVector = if (isDefault) Icons.Rounded.CheckCircle else StudioIcons.CloudDone,
                             contentDescription = null,
                             tint = if (isDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
@@ -826,6 +828,7 @@ private fun DefaultEngineSelectorCard(
 private fun ScriptTabContent(
     scriptCopiedOnce: Boolean,
     onCopyScript: () -> Unit,
+    onCopyOneLiner: () -> Unit,
     onOpenColab: () -> Unit
 ) {
     val lineCount = remember { ColabScriptProvider.colabNotebookCellScript.lines().size }
@@ -851,12 +854,30 @@ private fun ScriptTabContent(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Safe with Colab's CUDA PyTorch (zero torch conflict), launches FastAPI + Cloudflare in the background, verifies /health, prints the exact https://xxxx.trycloudflare.com URL, and finishes cleanly without infinite loading.",
+                        text = "Safe with Colab's CUDA PyTorch (zero torch conflict), launches FastAPI + Cloudflare in the background, and prints the https://xxxx.trycloudflare.com URL. Use 'Safe 1-Liner' if mobile Colab mangles multi-line paste!",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
                         FilledTonalButton(
+                            onClick = onCopyOneLiner,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("copy_colab_oneliner_button")
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Safe 1-Liner")
+                        }
+                        OutlinedButton(
                             onClick = onCopyScript,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -864,12 +885,12 @@ private fun ScriptTabContent(
                                 .testTag("copy_colab_script_button")
                         ) {
                             Icon(
-                                imageVector = if (scriptCopiedOnce) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                                imageVector = if (scriptCopiedOnce) Icons.Rounded.CheckCircle else StudioIcons.ContentCopy,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (scriptCopiedOnce) "Copied" else "Copy ($lineCount lines)")
+                            Text(if (scriptCopiedOnce) "Copied" else "Full ($lineCount lines)")
                         }
                         OutlinedButton(
                             onClick = onOpenColab,
@@ -879,7 +900,7 @@ private fun ScriptTabContent(
                                 .testTag("script_tab_open_colab_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                imageVector = StudioIcons.OpenInNew,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -1031,7 +1052,7 @@ private fun ModelsAndOptionsTabContent(
                             .testTag("models_tab_open_colab_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            imageVector = StudioIcons.OpenInNew,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1061,7 +1082,7 @@ private fun ColabCodeCellWarningBanner() {
             modifier = Modifier.padding(12.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.WarningAmber,
+                imageVector = StudioIcons.WarningAmber,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.size(20.dp)

@@ -27,10 +27,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Stop
+import com.example.ui.theme.StudioIcons
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
@@ -68,9 +65,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -284,7 +278,7 @@ fun DialogueCueCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = StudioIcons.GraphicEq,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(16.dp)
@@ -305,7 +299,7 @@ fun DialogueCueCard(
                                 modifier = Modifier.testTag("delete_adr_${segment.orderIndex}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    imageVector = StudioIcons.DeleteOutline,
                                     contentDescription = "Remove Mic ADR take",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
@@ -327,7 +321,7 @@ fun DialogueCueCard(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (isRecordingAdr) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    imageVector = if (isRecordingAdr) StudioIcons.Stop else StudioIcons.Mic,
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -693,7 +687,7 @@ fun ColabStatusCard(
                         Text("Checking...")
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.CloudDone,
+                            imageVector = StudioIcons.CloudDone,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -724,7 +718,7 @@ fun ColabStatusCard(
                             .testTag("open_colab_script_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Code,
+                            imageVector = StudioIcons.Code,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -781,7 +775,7 @@ fun ColabStatusCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CloudOff,
+                            imageVector = StudioIcons.CloudOff,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(16.dp)

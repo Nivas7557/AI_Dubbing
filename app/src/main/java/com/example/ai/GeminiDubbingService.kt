@@ -6,6 +6,7 @@ package com.example.ai
 import android.content.Context
 import android.util.Log
 import com.example.data.local.DialogueSegmentEntity
+import com.example.domain.model.AcousticSpeechWindow
 import com.example.domain.model.DubLanguage
 import com.example.domain.model.EmotionTag
 import com.example.domain.model.VideoTelemetry
@@ -150,32 +151,52 @@ class GeminiDubbingService(private val context: Context) {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    // Streams Gemini's multimodal analysis of video/audio bytes into timed dubbing cue entities.
+    // Streams Gemini's multimodal analysis of extracted WAV/video bytes into timed dubbing cues.
     suspend fun analyzeAndGenerateLipTimedDub(
         projectId: Long,
         mediaBytes: ByteArray,
         mimeType: String,
         telemetry: VideoTelemetry,
-        targetLanguage: DubLanguage
+        targetLanguage: DubLanguage,
+        speechWindows: List<AcousticSpeechWindow> = emptyList()
     ): GeminiDubbingAnalysis {
+        val acousticAnchorsText = if (speechWindows.isNotEmpty()) {
+            buildString {
+                appendLine("DETECTED ACOUSTIC SPEECH WINDOWS FROM EXTRACTED AUDIO (${speechWindows.size} bursts):")
+                speechWindows.take(40).forEachIndexed { idx, w ->
+                    appendLine(
+                        "  #${idx + 1}: [${w.startMs}ms..${w.endMs}ms] (${String.format(java.util.Locale.US, "%.1fs", (w.endMs - w.startMs) / 1000.0)}) " +
+                            "pitch=${w.avgPitchHz.toInt()}Hz energy=${String.format(java.util.Locale.US, "%.2f", w.peakRms)} style=${w.tempoHint}"
+                    )
+                }
+            }
+        } else {
+            "ACOUSTIC SPEECH WINDOWS: Listen closely to the raw audio track for natural pauses and emotional shifts."
+        }
+
+        val charBudgetRule = if (targetLanguage == DubLanguage.ENGLISH || targetLanguage == DubLanguage.SPANISH || targetLanguage == DubLanguage.FRENCH) {
+            "~13-14 characters per second"
+        } else {
+            "~10-12 non-space characters per second"
+        }
+
         val promptText = """
             You are an expert OTT Cinema Dubbing Director (like Netflix / Prime Video multi-language audio localization).
-            Analyze the attached media clip carefully:
+            Analyze the extracted audio track carefully so translated dialogue locks tightly onto the original speaker's timing, cadence, tone, and emotional arc:
             - Total clip duration: ${telemetry.durationMs} ms (${telemetry.fps} FPS)
             - Detected speaker baseline pitch: ${telemetry.estimatedPitchHz.toInt()} Hz (${telemetry.voiceProfileLabel})
             - Detected natural silence gaps: ${telemetry.detectedPausesCount}
             - Target dubbing language: ${targetLanguage.displayName} (${targetLanguage.localeTag})
-
-            CRITICAL OTT DUBBING, LIP-MATCH LENGTH & BEAT MODULATION RULES:
-            1. Do NOT produce verbose literal word-for-word translation! Write short, natural, punchy ${targetLanguage.displayName} cinema dialogue that matches the speaker's exact duration window.
-            2. STRICT DURATION BUDGET (MOST IMPORTANT): Spoken ${targetLanguage.displayName} words are longer than English. Keep each line's length under ~12 non-space characters per second (roughly 2-3 short words per second) of (endMs - startMs)! Never put a 65-character sentence inside a 2.5-second cue — shorten/adapt phrasing so it reads completely and naturally without cutting off!
-            3. INTRA-SENTENCE PROSODY SPLITTING: Whenever a speaker shifts volume, speed, pitch, or emotion inside a line—for example shouting "YOU!" loudly/high and then dropping slowly to "...are scared"—SPLIT it into consecutive micro-beat segments at the exact millisecond change:
-               - Loud/high emphasis beat -> emotion=ANGRY or INTENSE, pitchScale=1.12..1.25, speakingRate=1.05..1.20, energyLevel=0.90..1.0
-               - Slow/soft trailing beat -> emotion=WHISPER or SAD or DRAMATIC, pitchScale=0.80..0.92, speakingRate=0.75..0.88, energyLevel=0.25..0.45, pauseBeforeMs=80..180
-            4. Identify distinct speakers consistently using speakerId with gender/timbre (e.g., "Hero (Male Baritone)", "Speaker 2 (Female)").
-            5. Match exact timing windows [startMs, endMs] inside 0..${telemetry.durationMs} ms without creating unnecessary dead gaps between continuous spoken phrases. Avoid ultra-tiny segments under 700 ms unless it is a sharp exclamation.
-            6. Write pure spoken ${targetLanguage.displayName} text with natural punctuation (!, ..., ?) and no bracketed tags.
-            7. If the clip has little or no speech, still return at least 1 segment describing or narrating the scene within [0, ${minOf(telemetry.durationMs, 4000L)}].
+            $acousticAnchorsText
+            CRITICAL OTT DUBBING, AUDIO-TIMING LOCK & EMOTION TRANSFER RULES:
+            1. Anchor your [startMs, endMs] timestamps onto the acoustic speech bursts above (respecting real silences between bursts instead of inventing empty dead gaps or running through silent BGM!).
+            2. Do NOT produce verbose literal word-for-word translation! Adapt phrasing into punchy, spoken ${targetLanguage.displayName} dialogue that finishes comfortably inside (endMs - startMs).
+            3. STRICT SPEAKING-TIME BUDGET (CRITICAL): Keep each cue's dubbedText around $charBudgetRule (roughly 2-3 natural spoken words per second). Never cram a long sentence into a 2-second burst — keep phrasing concise so TTS speaks smoothly at 0.9x-1.15x without rushing or cutting words!
+            4. EMOTION, SPEED & INTRA-SENTENCE PROSODY SPLITTING: Mirror the speaker's exact emotional shift, pitch rise/drop, whisper softness, or urgent speed. Whenever tone or intensity changes mid-line, split it at the acoustic transition into consecutive beats with matching emotion, pitchScale (0.78..1.25), speakingRate (0.80..1.25), and energyLevel (0.25..1.0).
+            5. Identify distinct speakers consistently using speakerId with gender/timbre (e.g., "Hero (Male Baritone)", "Speaker 2 (Female)").
+            6. Keep all timestamps cleanly within 0..${telemetry.durationMs} ms without overlapping cues. Avoid tiny sub-650 ms fragments unless it is a sharp exclamation.
+            7. Write pure spoken ${targetLanguage.displayName} dialogue with natural punctuation (!, ..., ?) and zero bracketed stage notes.
+            8. If the clip has little or no speech, return at least 1 scene narration segment within [0, ${minOf(telemetry.durationMs, 4000L)}].
         """.trimIndent()
 
         verifyAppCheckBeforeAiCall(context)

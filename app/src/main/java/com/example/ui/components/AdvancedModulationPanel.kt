@@ -18,12 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.RestartAlt
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -87,7 +82,7 @@ fun AdvancedModulationPanel(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = StudioIcons.GraphicEq,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
@@ -111,7 +106,7 @@ fun AdvancedModulationPanel(
                         modifier = Modifier.testTag("mod_reset_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.RestartAlt,
+                            imageVector = StudioIcons.RestartAlt,
                             contentDescription = "Reset voice modulation",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
@@ -122,7 +117,7 @@ fun AdvancedModulationPanel(
                         modifier = Modifier.testTag("mod_expand_toggle")
                     ) {
                         Icon(
-                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            imageVector = if (expanded) StudioIcons.ExpandLess else StudioIcons.ExpandMore,
                             contentDescription = if (expanded) "Collapse modulation sliders" else "Expand modulation sliders"
                         )
                     }
@@ -310,7 +305,7 @@ fun AdvancedModulationPanel(
                                 .testTag("mod_apply_render_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoFixHigh,
+                                imageVector = StudioIcons.AutoFixHigh,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )

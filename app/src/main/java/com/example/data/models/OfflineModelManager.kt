@@ -10,11 +10,13 @@ import android.provider.OpenableColumns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -57,6 +59,11 @@ sealed interface ModelDownloadState {
         val totalBytes: Long,
         val progressPercent: Int,
         val speedLabel: String
+    ) : ModelDownloadState
+    data class Paused(
+        val bytesDownloaded: Long,
+        val totalBytes: Long,
+        val progressPercent: Int
     ) : ModelDownloadState
     data class Installed(
         val filePath: String,
@@ -179,6 +186,8 @@ class OfflineModelManager(private val context: Context) {
         .build()
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val pausedIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _uiState = MutableStateFlow(OfflineModelsUiState())
     val uiState: StateFlow<OfflineModelsUiState> = _uiState.asStateFlow()
@@ -187,7 +196,7 @@ class OfflineModelManager(private val context: Context) {
         refreshInventory()
     }
 
-    // Re-scans app-private model directories and custom registry metadata.
+    // Re-scans app-private model directories, paused partial downloads, and custom registry metadata.
     fun refreshInventory(preferredActiveId: String? = null) {
         val customList = loadCustomRegistry()
         val allSpecs = OfflineModelCatalog.entries + customList
@@ -200,21 +209,32 @@ class OfflineModelManager(private val context: Context) {
             } else {
                 val existing = activeJobs[spec.id]
                 val current = _uiState.value.states[spec.id]
+                val dir = modelDir(spec.id)
+                val modelFile = File(dir, spec.fileName)
+                val partFile = File(dir, "download.part")
+                val metaFile = File(dir, "download.meta")
+
                 if (existing?.isActive == true && current is ModelDownloadState.Downloading) {
                     stateMap[spec.id] = current
+                } else if (modelFile.exists() && modelFile.length() > 1024L) {
+                    val dirBytes = directorySize(dir)
+                    totalBytes += dirBytes
+                    stateMap[spec.id] = ModelDownloadState.Installed(
+                        filePath = modelFile.absolutePath,
+                        sizeBytes = dirBytes,
+                        installedAtMs = modelFile.lastModified()
+                    )
+                } else if (partFile.exists() && partFile.length() > 0L) {
+                    val partBytes = partFile.length()
+                    val fallbackTotal = (spec.approxSizeMb * 1024f * 1024f).toLong().coerceAtLeast(partBytes)
+                    val total = runCatching {
+                        if (metaFile.exists()) metaFile.readText().trim().toLongOrNull() else null
+                    }.getOrNull()?.coerceAtLeast(partBytes) ?: fallbackTotal
+                    val pct = if (total > 0L) ((partBytes * 100L) / total).toInt().coerceIn(0, 99) else 0
+                    totalBytes += partBytes
+                    stateMap[spec.id] = ModelDownloadState.Paused(partBytes, total, pct)
                 } else {
-                    val modelFile = File(modelDir(spec.id), spec.fileName)
-                    if (modelFile.exists() && modelFile.length() > 1024L) {
-                        val dirBytes = directorySize(modelDir(spec.id))
-                        totalBytes += dirBytes
-                        stateMap[spec.id] = ModelDownloadState.Installed(
-                            filePath = modelFile.absolutePath,
-                            sizeBytes = dirBytes,
-                            installedAtMs = modelFile.lastModified()
-                        )
-                    } else {
-                        stateMap[spec.id] = ModelDownloadState.NotInstalled
-                    }
+                    stateMap[spec.id] = ModelDownloadState.NotInstalled
                 }
             }
         }
@@ -261,26 +281,55 @@ class OfflineModelManager(private val context: Context) {
             ?.name ?: "VoxDub Minor Offline Engine"
     }
 
-    // Tracks a coroutine Job for a model so the user can cancel an in-flight download cleanly.
+    // Tracks a coroutine Job for a model so the user can pause or cancel an in-flight download cleanly.
     fun trackJob(modelId: String, job: Job) {
         activeJobs[modelId]?.cancel()
         activeJobs[modelId] = job
         job.invokeOnCompletion { activeJobs.remove(modelId, job) }
     }
 
-    // Cancels any running download for the given model ID and cleans up partial files.
-    fun cancelDownload(modelId: String) {
-        activeJobs.remove(modelId)?.cancel()
+    // Pauses an active download while preserving partial bytes on disk for HTTP Range resume.
+    fun pauseDownload(modelId: String) {
+        pausedIds.add(modelId)
+        val current = _uiState.value.states[modelId]
         val partFile = File(modelDir(modelId), "download.part")
-        runCatching { if (partFile.exists()) partFile.delete() }
-        setModelState(modelId, ModelDownloadState.NotInstalled)
+        val metaFile = File(modelDir(modelId), "download.meta")
+        activeCalls.remove(modelId)?.cancel()
+        activeJobs.remove(modelId)?.cancel()
+
+        val bytes = when {
+            partFile.exists() && partFile.length() > 0L -> partFile.length()
+            current is ModelDownloadState.Downloading -> current.bytesDownloaded
+            else -> 0L
+        }
+        val total = when {
+            metaFile.exists() -> metaFile.readText().trim().toLongOrNull() ?: bytes
+            current is ModelDownloadState.Downloading -> current.totalBytes.coerceAtLeast(bytes)
+            else -> bytes
+        }
+        val pct = if (total > 0L) ((bytes * 100L) / total).toInt().coerceIn(0, 99) else 0
+        setModelState(modelId, ModelDownloadState.Paused(bytes, total, pct))
     }
 
-    // Streams an open-source catalog model (ONNX + optional JSON config) into app-private storage.
+    // Cancels any running or paused download for the given model ID and deletes partial files.
+    fun cancelDownload(modelId: String) {
+        pausedIds.remove(modelId)
+        activeCalls.remove(modelId)?.cancel()
+        activeJobs.remove(modelId)?.cancel()
+        val dir = modelDir(modelId)
+        runCatching { File(dir, "download.part").delete() }
+        runCatching { File(dir, "download.meta").delete() }
+        setModelState(modelId, ModelDownloadState.NotInstalled)
+        refreshInventory()
+    }
+
+    // Streams or resumes an open-source/custom model (ONNX + optional JSON config) into app-private storage.
     suspend fun downloadCatalogModel(spec: OfflineModelSpec): Result<File> = withContext(Dispatchers.IO) {
         if (spec.kind == OfflineModelKind.BUILT_IN_MINOR) {
             return@withContext Result.success(modelsRoot)
         }
+        pausedIds.remove(spec.id)
+        currentCoroutineContext()[Job]?.let { job -> activeJobs[spec.id] = job }
         try {
             val dir = modelDir(spec.id).apply { mkdirs() }
             val targetFile = File(dir, spec.fileName)
@@ -303,14 +352,30 @@ class OfflineModelManager(private val context: Context) {
             refreshInventory()
             Result.success(targetFile)
         } catch (e: CancellationException) {
-            setModelState(spec.id, ModelDownloadState.NotInstalled)
+            if (!pausedIds.remove(spec.id)) {
+                val partFile = File(modelDir(spec.id), "download.part")
+                if (!partFile.exists()) {
+                    setModelState(spec.id, ModelDownloadState.NotInstalled)
+                }
+            }
             throw e
         } catch (e: Exception) {
+            if (pausedIds.remove(spec.id)) {
+                val partFile = File(modelDir(spec.id), "download.part")
+                val metaFile = File(modelDir(spec.id), "download.meta")
+                val bytes = if (partFile.exists()) partFile.length() else 0L
+                val total = runCatching { metaFile.readText().trim().toLongOrNull() }.getOrNull() ?: bytes
+                val pct = if (total > 0L) ((bytes * 100L) / total).toInt().coerceIn(0, 99) else 0
+                setModelState(spec.id, ModelDownloadState.Paused(bytes, total, pct))
+                return@withContext Result.failure(CancellationException("Paused"))
+            }
             setModelState(
                 spec.id,
                 ModelDownloadState.Failed(e.localizedMessage ?: "Download failed. Check internet & retry.")
             )
             Result.failure(e)
+        } finally {
+            activeCalls.remove(spec.id)
         }
     }
 
@@ -337,6 +402,7 @@ class OfflineModelManager(private val context: Context) {
             kind = OfflineModelKind.CUSTOM_ENGINE,
             license = "User URL"
         )
+        currentCoroutineContext()[Job]?.let { job -> activeJobs[modelId] = job }
         try {
             saveCustomSpec(spec)
             refreshInventory()
@@ -350,14 +416,24 @@ class OfflineModelManager(private val context: Context) {
             refreshInventory(preferredActiveId = modelId)
             Result.success(spec)
         } catch (e: CancellationException) {
-            deleteModel(modelId)
+            if (!pausedIds.remove(modelId)) {
+                deleteModel(modelId)
+            }
             throw e
         } catch (e: Exception) {
+            if (pausedIds.remove(modelId)) {
+                val partFile = File(modelDir(modelId), "download.part")
+                val bytes = if (partFile.exists()) partFile.length() else 0L
+                setModelState(modelId, ModelDownloadState.Paused(bytes, bytes, 0))
+                return@withContext Result.failure(CancellationException("Paused"))
+            }
             setModelState(
                 modelId,
                 ModelDownloadState.Failed(e.localizedMessage ?: "Custom engine download failed.")
             )
             Result.failure(e)
+        } finally {
+            activeCalls.remove(modelId)
         }
     }
 
@@ -433,38 +509,73 @@ class OfflineModelManager(private val context: Context) {
         refreshInventory(preferredActiveId = nextActive)
     }
 
+    // Streams or resumes a URL into partFile using HTTP Range headers when partial bytes exist.
     private fun streamUrlToFile(
         modelId: String,
         url: String,
         destFile: File,
-        estimatedBytes: Long
+        estimatedBytes: Long,
+        allowFreshRetry: Boolean = true
     ) {
         val dir = destFile.parentFile ?: modelsRoot
         val partFile = File(dir, "download.part")
+        val metaFile = File(dir, "download.meta")
+        val existingBytes = if (partFile.exists()) partFile.length() else 0L
+
         setModelState(
             modelId,
-            ModelDownloadState.Downloading(0L, estimatedBytes, 0, "Connecting...")
+            ModelDownloadState.Downloading(
+                bytesDownloaded = existingBytes,
+                totalBytes = estimatedBytes.coerceAtLeast(existingBytes),
+                progressPercent = if (estimatedBytes > 0L) ((existingBytes * 100L) / estimatedBytes).toInt().coerceIn(0, 99) else 0,
+                speedLabel = if (existingBytes > 0L) "Resuming..." else "Connecting..."
+            )
         )
 
-        val req = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", "VoxDub-Android/1.0")
-            .build()
+        if (existingBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
+        }
 
-        httpClient.newCall(req).execute().use { resp ->
+        val call = httpClient.newCall(reqBuilder.build())
+        activeCalls[modelId] = call
+        call.execute().use { resp ->
+            if (resp.code == 416 && existingBytes > 0L && allowFreshRetry) {
+                runCatching { partFile.delete() }
+                return streamUrlToFile(modelId, url, destFile, estimatedBytes, allowFreshRetry = false)
+            }
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Server returned HTTP ${resp.code} for model download.")
             }
             val body = resp.body ?: throw IllegalStateException("Empty response body from server.")
-            val contentLength = body.contentLength().takeIf { it > 0L } ?: estimatedBytes
-            var downloaded = 0L
+            val isPartialAppend = resp.code == 206 && existingBytes > 0L
+            val contentLength = if (isPartialAppend) {
+                val rangeTotal = resp.header("Content-Range")
+                    ?.substringAfterLast('/')
+                    ?.toLongOrNull()
+                rangeTotal ?: (existingBytes + body.contentLength().coerceAtLeast(0L)).takeIf { it > existingBytes } ?: estimatedBytes
+            } else {
+                body.contentLength().takeIf { it > 0L } ?: estimatedBytes
+            }
+
+            if (contentLength > 0L) {
+                runCatching { metaFile.writeText(contentLength.toString()) }
+            }
+
+            var downloaded = if (isPartialAppend) existingBytes else 0L
             var lastEmitMs = System.currentTimeMillis()
-            var lastEmitBytes = 0L
+            var lastEmitBytes = downloaded
 
             body.byteStream().use { input ->
-                FileOutputStream(partFile).use { output ->
+                FileOutputStream(partFile, isPartialAppend).use { output ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
+                        if (pausedIds.contains(modelId)) {
+                            output.flush()
+                            throw CancellationException("Paused")
+                        }
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
@@ -501,6 +612,7 @@ class OfflineModelManager(private val context: Context) {
             partFile.copyTo(destFile, overwrite = true)
             partFile.delete()
         }
+        runCatching { metaFile.delete() }
     }
 
     private fun downloadSmallFile(url: String, destFile: File) {

@@ -21,15 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.Female
-import androidx.compose.material.icons.rounded.Male
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.WarningAmber
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -101,9 +94,9 @@ fun VoicePersonaDropdownPicker(
             ) {
                 Icon(
                     imageVector = when (selectedVoice.gender) {
-                        VoiceGender.FEMALE -> Icons.Rounded.Female
-                        VoiceGender.MALE -> Icons.Rounded.Male
-                        VoiceGender.AUTO -> Icons.Rounded.RecordVoiceOver
+                        VoiceGender.FEMALE -> StudioIcons.Female
+                        VoiceGender.MALE -> StudioIcons.Male
+                        VoiceGender.AUTO -> StudioIcons.RecordVoiceOver
                     },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
@@ -262,9 +255,9 @@ private fun VoicePersonaPopupDialog(
                                 ) {
                                     Icon(
                                         imageVector = when (persona.gender) {
-                                            VoiceGender.FEMALE -> Icons.Rounded.Female
-                                            VoiceGender.MALE -> Icons.Rounded.Male
-                                            VoiceGender.AUTO -> Icons.Rounded.RecordVoiceOver
+                                            VoiceGender.FEMALE -> StudioIcons.Female
+                                            VoiceGender.MALE -> StudioIcons.Male
+                                            VoiceGender.AUTO -> StudioIcons.RecordVoiceOver
                                         },
                                         contentDescription = null,
                                         tint = if (isSelected) {
@@ -346,7 +339,7 @@ fun QuotaLimitBannerCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
+                    imageVector = StudioIcons.WarningAmber,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onTertiaryContainer
                 )
@@ -390,7 +383,7 @@ fun QuotaLimitBannerCard(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("quota_switch_gpu_button")
                     ) {
-                        Icon(Icons.Rounded.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Option 2 GPU")
                     }
@@ -599,7 +592,7 @@ fun BatchStudioMasterCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DoneAll,
+                        imageVector = StudioIcons.DoneAll,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -634,7 +627,7 @@ fun BatchStudioMasterCard(
                     .height(48.dp)
                     .testTag("batch_apply_voice_button")
             ) {
-                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(17.dp))
+                Icon(StudioIcons.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Apply ${selectedGlobalVoice.displayName} to All Cues")
             }
@@ -665,7 +658,7 @@ fun BatchStudioMasterCard(
                         .height(48.dp)
                         .testTag("batch_pick_emotion_button")
                 ) {
-                    Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(StudioIcons.Psychology, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Pick 54 Emotions")
                 }
@@ -804,7 +797,7 @@ fun BatchStudioMasterCard(
                         .height(48.dp)
                         .testTag("batch_rerender_all_button")
                 ) {
-                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(StudioIcons.AutoFixHigh, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Re-Render All")
                 }

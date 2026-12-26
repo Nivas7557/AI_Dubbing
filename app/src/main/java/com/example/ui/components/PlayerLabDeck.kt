@@ -22,15 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Forward5
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Replay5
-import androidx.compose.material.icons.rounded.VoiceOverOff
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -129,7 +124,7 @@ fun FrozenVideoPreviewDeck(
                                 .testTag("skip_back_5s_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Replay5,
+                                imageVector = StudioIcons.Replay5,
                                 contentDescription = "Back 5 seconds",
                                 tint = Color.White,
                                 modifier = Modifier.size(22.dp)
@@ -147,7 +142,7 @@ fun FrozenVideoPreviewDeck(
                         ) {
                             Icon(
                                 imageVector = if (playbackState.isPlaying) {
-                                    Icons.Rounded.Pause
+                                    StudioIcons.Pause
                                 } else {
                                     Icons.Rounded.PlayArrow
                                 },
@@ -167,7 +162,7 @@ fun FrozenVideoPreviewDeck(
                                 .testTag("skip_forward_5s_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Forward5,
+                                imageVector = StudioIcons.Forward5,
                                 contentDescription = "Forward 5 seconds",
                                 tint = Color.White,
                                 modifier = Modifier.size(22.dp)
@@ -325,7 +320,7 @@ fun FrozenVideoPreviewDeck(
                         }
                         playbackState.hasCleanBgm -> {
                             Icon(
-                                imageVector = Icons.Rounded.VoiceOverOff,
+                                imageVector = StudioIcons.VoiceOverOff,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
@@ -344,7 +339,7 @@ fun FrozenVideoPreviewDeck(
                         }
                         else -> {
                             Icon(
-                                imageVector = Icons.Rounded.MusicNote,
+                                imageVector = StudioIcons.MusicNote,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
@@ -403,7 +398,7 @@ fun OpenSourceOfflineModelsCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
+                    imageVector = StudioIcons.AutoAwesome,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)

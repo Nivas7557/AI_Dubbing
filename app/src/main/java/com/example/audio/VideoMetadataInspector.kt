@@ -10,6 +10,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
+import com.example.domain.model.AcousticSpeechWindow
 import com.example.domain.model.SegmentWaveformData
 import com.example.domain.model.VideoTelemetry
 import kotlinx.coroutines.Dispatchers
@@ -72,30 +73,164 @@ class VideoMetadataInspector(private val context: Context) {
         )
     }
 
+    // Clean extracted audio payload + detected acoustic speech burst intervals for Gemini dubbing.
+    data class GeminiAudioFirstPayload(
+        val mediaBytes: ByteArray,
+        val mimeType: String,
+        val speechWindows: List<AcousticSpeechWindow>,
+        val detectedPausesCount: Int
+    )
+
     /**
-     * Returns either the original video bytes (if <= 15 MB so Gemini sees lip movements & cuts)
-     * or a compact 16 kHz mono WAV extracted from the video's audio track (always < 18 MB).
+     * Audio-first extractor: decodes the video's audio track into a crisp 16 kHz mono WAV
+     * and scans frame-level RMS energy & fundamental pitch (F0) to locate actual spoken windows.
+     * Falls back to raw video bytes only when the video contains no audio track.
      */
-    suspend fun prepareMediaPayloadForGemini(uri: Uri): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
+    suspend fun prepareAudioFirstPayloadForGemini(uri: Uri): GeminiAudioFirstPayload = withContext(Dispatchers.IO) {
+        val pcmSamples = decodeAudioSamples(uri, maxDurationMs = 330_000L, targetRate = 16_000)
+        if (pcmSamples.isNotEmpty()) {
+            val speechWindows = detectAcousticSpeechWindows(pcmSamples, sampleRate = 16_000)
+            val maxSamples = (MAX_GEMINI_INLINE_BYTES - 44) / 2
+            val trimmed = if (pcmSamples.size > maxSamples) pcmSamples.copyOf(maxSamples) else pcmSamples
+            val wavBytes = encodeMonoWavBytes(trimmed, sampleRate = 16_000)
+            val pauseCount = (speechWindows.size - 1).coerceAtLeast(0)
+            return@withContext GeminiAudioFirstPayload(
+                mediaBytes = wavBytes,
+                mimeType = "audio/wav",
+                speechWindows = speechWindows,
+                detectedPausesCount = pauseCount
+            )
+        }
+
+        // Silent clip fallback: pass video stream so Gemini can still narrate visible action.
         val rawSize = queryUriSize(uri)
         if (rawSize in 1..MAX_GEMINI_INLINE_BYTES) {
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             if (bytes != null && bytes.size <= MAX_GEMINI_INLINE_BYTES) {
                 val mime = context.contentResolver.getType(uri) ?: "video/mp4"
-                return@withContext bytes to mime
+                return@withContext GeminiAudioFirstPayload(bytes, mime, emptyList(), 0)
+            }
+        }
+        GeminiAudioFirstPayload(ByteArray(0), "audio/wav", emptyList(), 0)
+    }
+
+    // Legacy compatibility helper wrapping audio-first extraction as ByteArray/mime Pair.
+    suspend fun prepareMediaPayloadForGemini(uri: Uri): Pair<ByteArray, String> {
+        val payload = prepareAudioFirstPayloadForGemini(uri)
+        return payload.mediaBytes to payload.mimeType
+    }
+
+    // Scans 16 kHz mono PCM to detect active speech windows, median pitch, RMS energy, and cadence hints.
+    private fun detectAcousticSpeechWindows(
+        samples: ShortArray,
+        sampleRate: Int
+    ): List<AcousticSpeechWindow> {
+        if (samples.size < sampleRate / 4) return emptyList()
+        val frameSize = 512 // 32 ms
+        val hopSize = 256   // 16 ms step (~62.5 frames/sec)
+        val totalFrames = ((samples.size - frameSize) / hopSize).coerceAtLeast(0)
+        if (totalFrames == 0) return emptyList()
+
+        val frameRms = FloatArray(totalFrames)
+        for (f in 0 until totalFrames) {
+            val off = f * hopSize
+            var sumSq = 0.0
+            for (i in 0 until frameSize) {
+                val s = samples[off + i] / 32768.0
+                sumSq += s * s
+            }
+            frameRms[f] = sqrt(sumSq / frameSize).toFloat()
+        }
+
+        // Adaptive noise floor from 15th percentile RMS so quiet/loud recordings both separate speech cleanly.
+        val sortedRms = frameRms.sortedArray()
+        val noiseFloor = sortedRms[(sortedRms.size * 15) / 100].coerceIn(0.004f, 0.03f)
+        val speechThreshold = (noiseFloor * 2.4f).coerceIn(0.018f, 0.085f)
+
+        val hangoverFrames = 14 // ~224 ms bridge across brief intra-word consonants/pauses
+        val rawWindows = mutableListOf<Pair<Int, Int>>()
+        var inSpeech = false
+        var startFrame = 0
+        var silentRun = 0
+
+        for (f in 0 until totalFrames) {
+            if (frameRms[f] >= speechThreshold) {
+                if (!inSpeech) {
+                    inSpeech = true
+                    startFrame = (f - 2).coerceAtLeast(0)
+                }
+                silentRun = 0
+            } else if (inSpeech) {
+                silentRun++
+                if (silentRun >= hangoverFrames) {
+                    val endFrame = (f - silentRun + 2).coerceAtLeast(startFrame + 1)
+                    rawWindows.add(startFrame to endFrame)
+                    inSpeech = false
+                    silentRun = 0
+                }
+            }
+        }
+        if (inSpeech) {
+            rawWindows.add(startFrame to totalFrames)
+        }
+
+        // Merge tiny adjacent bursts separated by < 240ms and filter tiny non-speech clicks < 180ms.
+        val minGapFrames = 15
+        val minDurationFrames = 11
+        val merged = mutableListOf<Pair<Int, Int>>()
+        for (win in rawWindows) {
+            if (merged.isEmpty()) {
+                merged.add(win)
+            } else {
+                val prev = merged.last()
+                if (win.first - prev.second < minGapFrames) {
+                    merged[merged.lastIndex] = prev.first to win.second
+                } else {
+                    merged.add(win)
+                }
             }
         }
 
-        // Video is > 15 MB: decode audio track into a compact 16 kHz mono WAV (up to 5.5 mins ~10.5 MB)
-        val pcmSamples = decodeAudioSamples(uri, maxDurationMs = 330_000L, targetRate = 16_000)
-        val wavBytes = encodeMonoWavBytes(pcmSamples, sampleRate = 16_000)
-        if (wavBytes.size <= MAX_GEMINI_INLINE_BYTES) {
-            wavBytes to "audio/wav"
-        } else {
-            // Trim to ~14 MB if extremely long
-            val maxSamples = (MAX_GEMINI_INLINE_BYTES - 44) / 2
-            val trimmed = pcmSamples.copyOf(minOf(pcmSamples.size, maxSamples))
-            encodeMonoWavBytes(trimmed, sampleRate = 16_000) to "audio/wav"
+        return merged.filter { (s, e) -> (e - s) >= minDurationFrames }.map { (s, e) ->
+            val startMs = ((s.toLong() * hopSize) * 1000L) / sampleRate
+            val endMs = (((e.toLong() * hopSize + frameSize) * 1000L) / sampleRate)
+                .coerceAtLeast(startMs + 250L)
+
+            var sumRms = 0f
+            var peakRms = 0f
+            var voicedCount = 0
+            val pitches = mutableListOf<Float>()
+            var f = s
+            while (f < e) {
+                val r = frameRms[f]
+                sumRms += r
+                if (r > peakRms) peakRms = r
+                if (r >= speechThreshold) {
+                    voicedCount++
+                    if ((f - s) % 2 == 0) {
+                        val p = estimateFramePitchAutocorrelation(samples, f * hopSize, frameSize, sampleRate)
+                        if (p in 75f..320f) pitches.add(p)
+                    }
+                }
+                f++
+            }
+            val avgRms = (sumRms / (e - s).coerceAtLeast(1)).coerceIn(0f, 1f)
+            val avgPitch = if (pitches.isNotEmpty()) pitches.sorted()[pitches.size / 2] else 140f
+            val density = voicedCount.toFloat() / (e - s).coerceAtLeast(1)
+            val tempoHint = when {
+                peakRms > 0.24f && density > 0.72f -> "intense/fast"
+                avgRms < 0.055f -> "soft/intimate"
+                density > 0.78f -> "steady/dense"
+                else -> "measured/expressive"
+            }
+            AcousticSpeechWindow(
+                startMs = startMs,
+                endMs = endMs,
+                avgPitchHz = avgPitch,
+                avgRms = avgRms,
+                peakRms = peakRms,
+                tempoHint = tempoHint
+            )
         }
     }
 

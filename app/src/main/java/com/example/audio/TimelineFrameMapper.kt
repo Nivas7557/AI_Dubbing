@@ -137,7 +137,7 @@ object TimelineFrameMapper {
         return slots
     }
 
-    // Computes smooth sample offset keeping speech tightly locked to video frames even if a line ran slightly long.
+    // Computes smooth frame-snapped start sample keeping speech sequential and never colliding with active lines.
     fun computeSafePlacementStart(
         slot: FrameAlignedCueSlot,
         mixCursorSample: Int,
@@ -147,22 +147,21 @@ object TimelineFrameMapper {
         audioLengthSamples: Int
     ): Int {
         val nominal = slot.slotStartSample
+        val snapStep = maxOf(1, (sampleRate / fps).roundToLong().toInt())
+
         if (nominal >= mixCursorSample) {
-            // Pull back at most 3 video frames into prior silence if the utterance needs room.
-            val maxPullSamples = frameToSampleIndex(3L, fps, sampleRate)
+            // Pull back at most 2 video frames into preceding silence only when the cue barely exceeds its slot.
+            val maxPullSamples = frameToSampleIndex(2L, fps, sampleRate)
             val slackBefore = (nominal - mixCursorSample).coerceIn(0, maxPullSamples)
             val room = (slot.availableEndSample - nominal).coerceAtLeast(0)
             val needed = (audioLengthSamples - room).coerceAtLeast(0)
             val pull = minOf(slackBefore, needed)
             val shifted = nominal - pull
-            // Re-snap shifted start to the nearest video frame boundary.
-            val snapStep = maxOf(1, (sampleRate / fps).roundToLong().toInt())
-            return ((shifted / snapStep) * snapStep).coerceIn(mixCursorSample, totalSamples - 1)
+            return ((shifted / snapStep) * snapStep).coerceIn(mixCursorSample, (totalSamples - 1).coerceAtLeast(0))
         }
-        // Only delay past nominal frame when the previous sentence literally hasn't finished yet.
-        val maxDrift = abs(mixCursorSample - nominal)
-        val hardCap = (sampleRate * 0.45f).toInt()
-        val chosen = if (maxDrift <= hardCap) mixCursorSample else nominal
-        return chosen.coerceIn(0, (totalSamples - 1).coerceAtLeast(0))
+
+        // Never jump backward onto active speech from the previous cue; snap cleanly forward to mixCursorSample.
+        val snappedCursor = (((mixCursorSample + snapStep - 1) / snapStep) * snapStep)
+        return snappedCursor.coerceIn(mixCursorSample, (totalSamples - 1).coerceAtLeast(0))
     }
 }

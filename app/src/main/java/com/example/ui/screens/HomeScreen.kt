@@ -29,16 +29,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VideoLibrary
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -141,7 +136,7 @@ fun HomeScreen(
                         modifier = Modifier.testTag("usage_guide_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            imageVector = StudioIcons.HelpOutline,
                             contentDescription = "VoxDub Usage Guidelines",
                             tint = MaterialTheme.colorScheme.secondary
                         )
@@ -153,7 +148,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MovieCreation,
+                            imageVector = StudioIcons.MovieCreation,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
@@ -163,7 +158,7 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleLarge
                             )
                             Text(
-                                text = "V${BuildConfig.VERSION_NAME}",
+                                text = "AI Voice & Cinema Dubbing • V${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -171,50 +166,6 @@ fun HomeScreen(
                     }
                 },
                 actions = {
-                    val isLinked = settings.colabServerUrl.isNotBlank()
-                    val isConnected = colabState is ColabConnectionState.Connected
-                    Surface(
-                        onClick = onOpenColabBridge,
-                        shape = RoundedCornerShape(50),
-                        color = if (isConnected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .testTag("colab_bridge_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
-                                contentDescription = "Configure Colab GPU Bridge",
-                                tint = if (isConnected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.secondary
-                                },
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = when {
-                                    isConnected -> "GPU Live"
-                                    isLinked -> "GPU Linked"
-                                    else -> "GPU"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isConnected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        }
-                    }
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("home_settings_button")
@@ -254,6 +205,110 @@ fun HomeScreen(
                             )
                         }
                     )
+                }
+
+                // Interactive Engine & GPU Bridge Quick Strip
+                item {
+                    val isConnected = colabState is ColabConnectionState.Connected
+                    val isLinked = settings.colabServerUrl.isNotBlank()
+                    val offlineState by viewModel.offlineModelsState.collectAsStateWithLifecycle()
+                    val activeModelName = (offlineState.catalog + offlineState.customModels)
+                        .firstOrNull { it.id == offlineState.activeModelId }?.name
+                        ?: "Minor Offline Engine"
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp)
+                        ) {
+                            Surface(
+                                onClick = onOpenSettings,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("home_models_quick_pill")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = StudioIcons.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (settings.preferBuiltInMinorEngine) "Offline Default" else "Hybrid Engine",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = activeModelName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                onClick = onOpenColabBridge,
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isConnected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("colab_bridge_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isConnected) StudioIcons.CloudDone else StudioIcons.CloudQueue,
+                                        contentDescription = "Configure Colab GPU Bridge",
+                                        tint = if (isConnected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = when {
+                                            isConnected -> "GPU Live"
+                                            isLinked -> "GPU Bridge"
+                                            else -> "Colab GPU"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isConnected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Dubbing Status Dashboard
@@ -513,14 +568,17 @@ private fun ProjectItemCard(
                     Text(
                         text = project.title,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${project.sourceLanguage} -> ${lang.displayName} • ${formatTimestampMs(project.durationMs)}",
+                        text = "${project.sourceLanguage} -> ${lang.displayName} • ${formatTimestampMs(project.durationMs)} • ${project.detectedPitchHz.toInt()} Hz",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 StatusPill(status = status)
@@ -545,10 +603,13 @@ private fun ProjectItemCard(
             ) {
                 FilledTonalButton(
                     onClick = onOpenConsole,
-                    modifier = Modifier.weight(1f)
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Tune,
+                        imageVector = StudioIcons.Tune,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -559,7 +620,10 @@ private fun ProjectItemCard(
                 if (status == ProjectStatus.READY) {
                     Button(
                         onClick = onOpenPlayer,
-                        modifier = Modifier.weight(1f)
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
@@ -578,7 +642,7 @@ private fun ProjectItemCard(
                     Icon(
                         imageVector = Icons.Outlined.Delete,
                         contentDescription = "Delete project",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -602,7 +666,7 @@ private fun EmptyProjectsCard(onPickVideo: () -> Unit) {
                 .padding(24.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.VideoLibrary,
+                imageVector = StudioIcons.VideoLibrary,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(40.dp)

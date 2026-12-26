@@ -714,6 +714,12 @@ class DubProjectViewModel(
         }
     }
 
+    fun updatePreferBuiltInMinorEngine(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.updatePreferBuiltInMinorEngine(enabled)
+        }
+    }
+
     fun updateSegment(segment: DialogueSegmentEntity) {
         viewModelScope.launch {
             container.projectRepository.updateSegment(segment)
@@ -734,30 +740,32 @@ class DubProjectViewModel(
             try {
                 val videoFile = File(current.videoUri)
                 val videoUri = if (videoFile.exists()) Uri.fromFile(videoFile) else Uri.parse(current.videoUri)
+
+                _pipelineState.value = PipelineUiState.Working("Extracting clean audio & scanning vocal timing...", 35)
+                val audioPayload = container.metadataInspector.prepareAudioFirstPayloadForGemini(videoUri)
+
                 val telemetry = VideoTelemetry(
                     durationMs = current.durationMs,
                     width = current.width,
                     height = current.height,
                     fps = current.fps,
-                    hasAudio = true,
+                    hasAudio = audioPayload.mimeType.startsWith("audio/"),
                     estimatedPitchHz = current.detectedPitchHz,
                     voiceProfileLabel = current.voiceProfileSummary.ifBlank { "Expressive Vocalist" },
-                    detectedPausesCount = 2
+                    detectedPausesCount = audioPayload.detectedPausesCount.coerceAtLeast(1)
                 )
 
-                _pipelineState.value = PipelineUiState.Working("Preparing media stream for Gemini...", 35)
-                val (payloadBytes, mimeType) = container.metadataInspector.prepareMediaPayloadForGemini(videoUri)
-
                 _pipelineState.value = PipelineUiState.Working(
-                    "Gemini analyzing emotion, pauses & lip timing...",
+                    "Translating dialogue to ${targetLanguage.displayName} (${audioPayload.speechWindows.size} acoustic bursts)...",
                     60
                 )
                 val analysis = container.geminiDubbingService.analyzeAndGenerateLipTimedDub(
                     projectId = projectId,
-                    mediaBytes = payloadBytes,
-                    mimeType = mimeType,
+                    mediaBytes = audioPayload.mediaBytes,
+                    mimeType = audioPayload.mimeType,
                     telemetry = telemetry,
-                    targetLanguage = targetLanguage
+                    targetLanguage = targetLanguage,
+                    speechWindows = audioPayload.speechWindows
                 )
 
                 container.projectRepository.replaceSegments(projectId, analysis.segments)

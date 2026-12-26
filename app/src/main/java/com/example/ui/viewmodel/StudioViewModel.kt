@@ -216,6 +216,14 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
         container.offlineModelManager.trackJob(spec.id, job)
     }
 
+    fun pauseModelDownload(modelId: String) {
+        container.offlineModelManager.pauseDownload(modelId)
+    }
+
+    fun resumeModelDownload(spec: OfflineModelSpec, onResult: (String) -> Unit) {
+        downloadCatalogModel(spec, onResult)
+    }
+
     fun cancelModelDownload(modelId: String) {
         container.offlineModelManager.cancelDownload(modelId)
     }

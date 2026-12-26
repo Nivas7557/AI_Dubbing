@@ -3,8 +3,19 @@
 // (Colab / Kaggle / HuggingFace / PC) running Demucs, AI4Bharat IndicF5, Seed-VC & FFmpeg FX rack.
 package com.example.colab
 
+import android.util.Base64
+
 // Exposes the embedded Python server bootstrap script copied from ColabBridgeScreen.
 object ColabScriptProvider {
+    // Returns a single-line Python launcher immune to mobile browser newline/indentation stripping.
+    fun buildSafeOneLiner(): String {
+        val b64 = Base64.encodeToString(
+            colabNotebookCellScript.toByteArray(Charsets.UTF_8),
+            Base64.NO_WRAP
+        )
+        return "import base64; exec(base64.b64decode('$b64').decode('utf-8'))"
+    }
+
     val colabNotebookCellScript: String = """
 # ============================================================
 # VoxDub Cinema 1:1 Voice Clone GPU Worker (Option 2)

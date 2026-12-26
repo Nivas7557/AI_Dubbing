@@ -257,6 +257,16 @@ data class VideoTelemetry(
     val detectedPausesCount: Int
 )
 
+// Detected spoken-activity burst extracted from the source audio waveform for precise cue alignment.
+data class AcousticSpeechWindow(
+    val startMs: Long,
+    val endMs: Long,
+    val avgPitchHz: Float,
+    val avgRms: Float,
+    val peakRms: Float,
+    val tempoHint: String
+)
+
 // Normalized waveform bar amplitudes rendered behind the pitch curve editor.
 data class SegmentWaveformData(
     val primaryBars: List<Float> = emptyList(),

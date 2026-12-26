@@ -36,17 +36,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AddLink
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FileOpen
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Tune
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -103,9 +96,9 @@ private enum class MainSettingsTab(
     val icon: ImageVector,
     val tag: String
 ) {
-    MODELS("Models", Icons.Rounded.Memory, "settings_tab_models"),
-    CUSTOM("Custom AI", Icons.Rounded.AddLink, "settings_tab_custom"),
-    MODULATION("Modulation", Icons.Rounded.Tune, "settings_tab_modulation")
+    MODELS("Models", StudioIcons.Memory, "settings_tab_models"),
+    CUSTOM("Custom AI", StudioIcons.AddLink, "settings_tab_custom"),
+    MODULATION("Modulation", StudioIcons.Tune, "settings_tab_modulation")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -282,6 +275,12 @@ fun MainSettingsScreen(
                                             scope.launch { snackbarHostState.showSnackbar(msg) }
                                         }
                                     },
+                                    onPause = { viewModel.pauseModelDownload(spec.id) },
+                                    onResume = {
+                                        viewModel.resumeModelDownload(spec) { msg ->
+                                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                                        }
+                                    },
                                     onCancel = { viewModel.cancelModelDownload(spec.id) },
                                     onActivate = {
                                         viewModel.selectActiveOfflineModel(spec.id)
@@ -377,7 +376,7 @@ fun MainSettingsScreen(
                                                     .height(48.dp)
                                                     .testTag("custom_engine_download_button")
                                             ) {
-                                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Icon(StudioIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text("Download Once")
                                             }
@@ -389,7 +388,7 @@ fun MainSettingsScreen(
                                                     .height(48.dp)
                                                     .testTag("custom_engine_import_file_button")
                                             ) {
-                                                Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Icon(StudioIcons.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text("Import File")
                                             }
@@ -431,6 +430,12 @@ fun MainSettingsScreen(
                                         isActive = modelsState.activeModelId == spec.id,
                                         onDownload = {
                                             viewModel.downloadCatalogModel(spec) { msg ->
+                                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                                            }
+                                        },
+                                        onPause = { viewModel.pauseModelDownload(spec.id) },
+                                        onResume = {
+                                            viewModel.resumeModelDownload(spec) { msg ->
                                                 scope.launch { snackbarHostState.showSnackbar(msg) }
                                             }
                                         },
@@ -523,7 +528,7 @@ fun MainSettingsScreen(
                                                 .height(48.dp)
                                                 .testTag("settings_open_colab_bridge")
                                         ) {
-                                            Icon(Icons.Rounded.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Icon(StudioIcons.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("Open Option 2 Colab GPU Bridge")
                                         }
@@ -577,7 +582,7 @@ private fun BuiltInMinorEngineCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(StudioIcons.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Column {
                         Text(
                             text = "VoxDub Minor Offline Engine",
@@ -659,7 +664,7 @@ private fun BuiltInMinorEngineCard(
                         .height(48.dp)
                         .testTag("install_system_tts_packs_button")
                 ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(StudioIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("System Packs", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -685,6 +690,8 @@ private fun OfflineModelDownloadCard(
     state: ModelDownloadState,
     isActive: Boolean,
     onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     onCancel: () -> Unit,
     onActivate: () -> Unit,
     onDelete: () -> Unit
@@ -729,17 +736,27 @@ private fun OfflineModelDownloadCard(
                     )
                 }
                 Surface(
-                    color = if (state is ModelDownloadState.Installed) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    color = when {
+                        isActive -> MaterialTheme.colorScheme.primary
+                        state is ModelDownloadState.Installed -> MaterialTheme.colorScheme.primaryContainer
+                        state is ModelDownloadState.Paused -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
                     },
                     shape = RoundedCornerShape(50)
                 ) {
                     Text(
-                        text = if (isActive) "ACTIVE" else spec.kind.badge,
+                        text = when {
+                            isActive -> "ACTIVE"
+                            state is ModelDownloadState.Paused -> "PAUSED"
+                            else -> spec.kind.badge
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            isActive -> MaterialTheme.colorScheme.onPrimary
+                            state is ModelDownloadState.Installed -> MaterialTheme.colorScheme.onPrimaryContainer
+                            state is ModelDownloadState.Paused -> MaterialTheme.colorScheme.onTertiaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -761,25 +778,80 @@ private fun OfflineModelDownloadCard(
                         progress = { if (state.totalBytes > 0L) (state.progressPercent / 100f).coerceIn(0f, 1f) else 0.5f },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text(
+                        text = "${state.progressPercent}% • ${OfflineModelManager.formatBytes(state.bytesDownloaded)}" +
+                            (if (state.totalBytes > 0L) " / ${OfflineModelManager.formatBytes(state.totalBytes)}" else "") +
+                            " • ${state.speedLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "${state.progressPercent}% • ${OfflineModelManager.formatBytes(state.bytesDownloaded)} • ${state.speedLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        FilledTonalButton(
+                            onClick = onPause,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("pause_model_${spec.id}")
+                        ) {
+                            Icon(StudioIcons.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Pause")
+                        }
                         OutlinedButton(
                             onClick = onCancel,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
+                                .weight(1f)
                                 .height(48.dp)
                                 .testTag("cancel_model_${spec.id}")
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cancel")
+                        }
+                    }
+                }
+
+                is ModelDownloadState.Paused -> {
+                    LinearProgressIndicator(
+                        progress = { if (state.totalBytes > 0L) (state.progressPercent / 100f).coerceIn(0f, 1f) else 0f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Paused at ${state.progressPercent}% • ${OfflineModelManager.formatBytes(state.bytesDownloaded)} saved",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = onResume,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("resume_model_${spec.id}")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Continue")
+                        }
+                        OutlinedButton(
+                            onClick = onCancel,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("cancel_model_${spec.id}")
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text("Cancel")
                         }
                     }
@@ -802,14 +874,22 @@ private fun OfflineModelDownloadCard(
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isActive) "Active (${OfflineModelManager.formatBytes(state.sizeBytes)})" else "Use (${OfflineModelManager.formatBytes(state.sizeBytes)})")
+                            Text(
+                                if (isActive) {
+                                    "Active (${OfflineModelManager.formatBytes(state.sizeBytes)})"
+                                } else {
+                                    "Activate (${OfflineModelManager.formatBytes(state.sizeBytes)})"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         IconButton(
                             onClick = onDelete,
                             modifier = Modifier.testTag("delete_model_${spec.id}")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
+                                imageVector = StudioIcons.DeleteOutline,
                                 contentDescription = "Delete downloaded model",
                                 tint = MaterialTheme.colorScheme.error
                             )
@@ -831,7 +911,7 @@ private fun OfflineModelDownloadCard(
                             .height(48.dp)
                             .testTag("retry_model_${spec.id}")
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Retry Download")
                     }
@@ -847,7 +927,7 @@ private fun OfflineModelDownloadCard(
                             .height(48.dp)
                             .testTag("download_model_${spec.id}")
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Download One-Time")
                     }

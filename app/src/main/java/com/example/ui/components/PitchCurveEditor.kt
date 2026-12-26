@@ -27,13 +27,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Tune
+import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -185,7 +180,7 @@ fun WordPitchCurveEditorCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = StudioIcons.GraphicEq,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -325,7 +320,7 @@ fun WordPitchCurveEditorCard(
                                     ) {
                                         Icon(
                                             imageVector = if (isPlaying && playheadFrac != null) {
-                                                Icons.Rounded.Pause
+                                                StudioIcons.Pause
                                             } else {
                                                 Icons.Rounded.PlayArrow
                                             },
@@ -338,7 +333,7 @@ fun WordPitchCurveEditorCard(
                                         onClick = { canvasScrubMode = !canvasScrubMode },
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = Icons.Rounded.TouchApp,
+                                                imageVector = StudioIcons.TouchApp,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(15.dp)
                                             )
@@ -1174,7 +1169,7 @@ fun WordPitchCurveEditorCard(
                             .height(48.dp)
                             .testTag("save_word_curve_button")
                     ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Save Curve")
                     }
@@ -1191,7 +1186,7 @@ fun WordPitchCurveEditorCard(
                             .height(48.dp)
                             .testTag("save_rerender_word_curve_button")
                     ) {
-                        Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(StudioIcons.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Save & Re-Render")
                     }
@@ -1226,7 +1221,7 @@ fun NeuralEngineTuningCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Tune,
+                    imageVector = StudioIcons.Tune,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.secondary
                 )
@@ -1386,7 +1381,7 @@ fun NeuralEngineTuningCard(
                     .height(48.dp)
                     .testTag("apply_neural_tuning_button")
             ) {
-                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(StudioIcons.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Apply Timber & Re-Render Dub")
             }
