@@ -89,6 +89,9 @@ class DubProjectViewModel(
     private val _segmentWaveforms = MutableStateFlow<Map<Long, SegmentWaveformData>>(emptyMap())
     val segmentWaveforms: StateFlow<Map<Long, SegmentWaveformData>> = _segmentWaveforms.asStateFlow()
 
+    private val _segmentWaveforms = MutableStateFlow<Map<Long, SegmentWaveformData>>(emptyMap())
+    val segmentWaveforms: StateFlow<Map<Long, SegmentWaveformData>> = _segmentWaveforms.asStateFlow()
+
     private var playerControllerInstance: VoxDubPlayerController? = null
     private val playerController: VoxDubPlayerController
         get() = playerControllerInstance ?: VoxDubPlayerController(
@@ -250,6 +253,21 @@ class DubProjectViewModel(
             val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
                 .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
             synthesizeDubTrack(activeMode) {}
+        }
+    }
+
+    fun loadSegmentWaveform(segment: DialogueSegmentEntity, forceRefresh: Boolean = false) {
+        if (!forceRefresh && _segmentWaveforms.value.containsKey(segment.id)) return
+        viewModelScope.launch {
+            val current = project.value ?: container.projectRepository.getProject(projectId) ?: return@launch
+            val data = container.metadataInspector.extractSegmentWaveform(
+                dubbedAudioPath = current.dubbedAudioPath,
+                colabVideoPath = current.colabResultVideoPath,
+                originalVideoUriString = current.videoUri,
+                startMs = segment.startMs,
+                endMs = segment.endMs
+            )
+            _segmentWaveforms.value = _segmentWaveforms.value + (segment.id to data)
         }
     }
 
