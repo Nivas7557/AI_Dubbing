@@ -63,10 +63,16 @@ jobs:
         run: |
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON secret."
           fi
           if [ ! -f app/google-services.json ]; then
             echo "::error::app/google-services.json is missing! Commit it to the repo or add it as the GOOGLE_SERVICES_JSON GitHub Actions secret so Firebase AI Logic works on device."
             exit 1
+          fi
+          echo "Active Firebase project in APK:"
+          grep -o '"project_id"[[:space:]]*:[[:space:]]*"[^"]*"' app/google-services.json || true
+          if grep -q "gen-lang-client-0688490109" app/google-services.json; then
+            echo "::warning::Stale Firebase project gen-lang-client-0688490109 detected! Update GOOGLE_SERVICES_JSON secret or app/google-services.json with your ai-dubbing-a94f7 config."
           fi
           if ! grep -q "shree.audio.aidubbing" app/google-services.json; then
             echo "::warning::app/google-services.json does not list package shree.audio.aidubbing."
