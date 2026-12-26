@@ -18,9 +18,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -176,10 +185,20 @@ fun DialogueCueCard(
     segment: DialogueSegmentEntity,
     isActiveNow: Boolean,
     onEditSegment: (DialogueSegmentEntity) -> Unit,
+    hasAdrGuide: Boolean = false,
+    isRecordingAdr: Boolean = false,
+    onToggleAdrRecord: (() -> Unit)? = null,
+    onDeleteAdrGuide: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var showEditDialog by remember { mutableStateOf(false) }
     val emotion = EmotionTag.fromRaw(segment.emotion)
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) onToggleAdrRecord?.invoke()
+    }
 
     Card(
         colors = CardDefaults.cardColors(
@@ -253,19 +272,89 @@ fun DialogueCueCard(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "${segment.speakerId} • Pitch ${String.format(Locale.US, "%.2fx", segment.pitchScale)} • Speed ${String.format(Locale.US, "%.2fx", segment.speakingRate)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "${segment.speakerId} • Pitch ${String.format(Locale.US, "%.2fx", segment.pitchScale)} • Speed ${String.format(Locale.US, "%.2fx", segment.speakingRate)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (onToggleAdrRecord != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasAdrGuide && onDeleteAdrGuide != null && !isRecordingAdr) {
+                            IconButton(
+                                onClick = onDeleteAdrGuide,
+                                modifier = Modifier.testTag("delete_adr_${segment.orderIndex}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Remove Mic ADR take",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        FilterChip(
+                            selected = isRecordingAdr || hasAdrGuide,
+                            onClick = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (isRecordingAdr || granted) {
+                                    onToggleAdrRecord()
+                                } else {
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isRecordingAdr) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = when {
+                                        isRecordingAdr -> "Stop ADR"
+                                        hasAdrGuide -> "ADR Ready"
+                                        else -> "Mic ADR"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (isRecordingAdr) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                selectedLabelColor = if (isRecordingAdr) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            ),
+                            modifier = Modifier.testTag("adr_record_${segment.orderIndex}")
+                        )
+                    }
+                }
             }
         }
     }
@@ -323,33 +412,13 @@ private fun EditSegmentDialog(
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(
-                    text = "Cue Voice Persona (Individual)",
-                    style = MaterialTheme.typography.labelLarge
+                VoicePersonaDropdownPicker(
+                    selectedVoice = selectedPersona,
+                    onSelectVoice = { selectedPersona = it },
+                    label = "Cue Voice Persona (Individual)",
+                    autoLabel = "Auto / Keep Speaker",
+                    testTagPrefix = "cue_voice_dropdown"
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                ) {
-                    StudioVoicePersona.entries.forEach { persona ->
-                        FilterChip(
-                            selected = selectedPersona == persona,
-                            onClick = { selectedPersona = persona },
-                            label = {
-                                Text(
-                                    if (persona == StudioVoicePersona.AUTO) "Auto/Keep" else persona.displayName,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
-                            ),
-                            modifier = Modifier.testTag("cue_voice_${persona.name}")
-                        )
-                    }
-                }
 
                 Text(
                     text = "Emotion Tone (${selectedEmotion.rasa.title}: ${selectedEmotion.label})",
@@ -703,7 +772,7 @@ fun ColabStatusCard(
                 }
                 else -> {
                     Text(
-                        text = "Link a free Google Colab T4 notebook for Demucs BGM split, Edge-TTS + Seed-VC 1:1 voice cloning & lossless MP4 export.",
+                        text = "Option 2 GPU Worker (Colab / Kaggle / HF / PC): Demucs vocal split + AI4Bharat IndicF5 native Telugu + Seed-VC 1:1 cloning with your Mic ADR guides (no robotic Edge-TTS).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

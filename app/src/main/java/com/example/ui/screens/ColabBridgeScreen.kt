@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.colab.ColabScriptProvider
+import com.example.domain.model.DubEngineMode
 import com.example.ui.components.ColabStatusCard
 import com.example.ui.viewmodel.StudioViewModel
 import kotlinx.coroutines.launch
@@ -112,12 +113,69 @@ fun ColabBridgeScreen(
                             modifier = Modifier.padding(16.dp)
                         ) {
                             Text(
-                                text = "Zero-Subscription Pro Cloning Pipeline",
+                                text = "Default Engine Mode (Option 1 vs Option 2)",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Connect a free Google Colab T4 GPU running Demucs (clean BGM split) + F5-TTS/CosyVoice2 (1:1 voice cloning, no Edge-TTS ShrutiNeural) + FPS-locked remux (zero repeated frames).",
+                                text = "Choose which pipeline new projects start with. You can always switch inside each project.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            DubEngineMode.entries.forEach { mode ->
+                                val isDefault = settings.defaultEngineMode == mode.name
+                                Card(
+                                    onClick = { viewModel.updateDefaultEngineMode(mode.name) },
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isDefault) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        }
+                                    ),
+                                    border = BorderStroke(
+                                        width = if (isDefault) 1.5.dp else 1.dp,
+                                        color = if (isDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_engine_${mode.name}")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = mode.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isDefault) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = mode.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isDefault) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Text(
+                                text = "Option 2: True 1:1 Voice Clone Pipeline (IndicF5 + Seed-VC)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "No more robotic Edge-TTS! Runs Demucs (clean BGM split) + Whisper ref sync + AI4Bharat IndicF5 (native Telugu zero-shot clone) + Plachtaa/Seed-VC driven by your own Mic ADR acting guides. Works on Google Colab T4, Kaggle, HuggingFace Space, or a local PC GPU.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -230,7 +288,7 @@ fun ColabBridgeScreen(
                             }
 
                             Text(
-                                text = "Paste into Google Colab (Runtime -> Change runtime type -> T4 GPU), run the cells, and paste the printed trycloudflare.com URL above.",
+                                text = "Paste into a single Google Colab cell (Runtime -> Change runtime type -> T4 GPU), press Run once (keeps Colab's CUDA PyTorch safely), and paste the printed trycloudflare.com URL above.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

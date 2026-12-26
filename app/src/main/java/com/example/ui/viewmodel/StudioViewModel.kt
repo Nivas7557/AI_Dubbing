@@ -71,6 +71,7 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
                         height = telemetry.height,
                         fps = telemetry.fps,
                         targetLanguageCode = currentSettings.defaultTargetLanguageCode,
+                        engineMode = currentSettings.defaultEngineMode,
                         status = ProjectStatus.DRAFT.name,
                         detectedPitchHz = telemetry.estimatedPitchHz,
                         voiceProfileSummary = telemetry.voiceProfileLabel
@@ -146,6 +147,12 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
     fun updateDefaultTargetLanguage(languageCode: String) {
         viewModelScope.launch {
             container.settingsRepository.updateDefaultTargetLanguage(languageCode)
+        }
+    }
+
+    fun updateDefaultEngineMode(modeName: String) {
+        viewModelScope.launch {
+            container.settingsRepository.updateDefaultEngineMode(modeName)
         }
     }
 

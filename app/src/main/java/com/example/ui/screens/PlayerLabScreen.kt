@@ -72,10 +72,12 @@ import com.example.domain.model.DubEngineMode
 import com.example.domain.model.formatTimestampMs
 import com.example.media.ActiveAudioTrack
 import com.example.media.ExportState
+import com.example.ui.components.AudioFxRackCard
 import com.example.ui.components.AudioWaveformVisualizer
 import com.example.ui.components.BatchStudioMasterCard
 import com.example.ui.components.DialogueCueCard
 import com.example.ui.components.NeuralEngineTuningCard
+import com.example.ui.components.QuotaLimitBannerCard
 import com.example.ui.components.WordPitchCurveEditorCard
 import com.example.ui.viewmodel.DubProjectViewModel
 import com.example.ui.viewmodel.PipelineUiState
@@ -93,9 +95,12 @@ fun PlayerLabScreen(
     val pipelineState by viewModel.pipelineState.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val modulation by viewModel.modulationState.collectAsStateWithLifecycle()
+    val audioFxRack by viewModel.audioFxRack.collectAsStateWithLifecycle()
     val neuralTuning by viewModel.neuralTuning.collectAsStateWithLifecycle()
     val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
     val segmentWaveforms by viewModel.segmentWaveforms.collectAsStateWithLifecycle()
+    val adrGuideFiles by viewModel.adrGuideFiles.collectAsStateWithLifecycle()
+    val recordingAdrSegmentId by viewModel.recordingAdrSegmentId.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
 
     val currentProject = project ?: return
@@ -396,24 +401,42 @@ fun PlayerLabScreen(
                 } else if (pipelineState is PipelineUiState.Error) {
                     val err = pipelineState as PipelineUiState.Error
                     item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(14.dp)
+                        if (err.quotaInfo != null) {
+                            QuotaLimitBannerCard(
+                                quotaInfo = err.quotaInfo,
+                                onRetryOfflineTts = {
+                                    viewModel.synthesizeDubTrack(
+                                        mode = DubEngineMode.ON_DEVICE_GEMINI,
+                                        useOfflineFallback = true,
+                                        onReady = {}
+                                    )
+                                },
+                                onSwitchToGpuMode = {
+                                    viewModel.updateEngineMode(DubEngineMode.COLAB_GPU_PRO)
+                                    viewModel.dismissPipelineError()
+                                },
+                                onDismiss = { viewModel.dismissPipelineError() }
+                            )
+                        } else {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = err.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                FilledTonalButton(onClick = { viewModel.dismissPipelineError() }) {
-                                    Text("Dismiss")
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(14.dp)
+                                ) {
+                                    Text(
+                                        text = err.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(onClick = { viewModel.dismissPipelineError() }) {
+                                        Text("Dismiss")
+                                    }
                                 }
                             }
                         }
@@ -489,6 +512,18 @@ fun PlayerLabScreen(
                     }
                 }
 
+                // Studio Audio Effects Rack (Noise Reduction, Reverb & Echo/Delay)
+                item {
+                    AudioFxRackCard(
+                        settings = audioFxRack,
+                        isColabMode = currentProject.engineMode == DubEngineMode.COLAB_GPU_PRO.name,
+                        isBusy = pipelineState is PipelineUiState.Working,
+                        onUpdateSettings = viewModel::updateAudioFxRack,
+                        onApplyPreset = viewModel::applyAudioFxPreset,
+                        onApplyAndReRender = viewModel::applyFxRackAndReRender
+                    )
+                }
+
                 // Word-by-Word Audio Track Pitch & Inflection Curve Editor
                 if (segments.isNotEmpty()) {
                     item {
@@ -538,6 +573,10 @@ fun PlayerLabScreen(
                         DialogueCueCard(
                             segment = segment,
                             isActiveNow = active,
+                            hasAdrGuide = adrGuideFiles.containsKey(segment.id),
+                            isRecordingAdr = recordingAdrSegmentId == segment.id,
+                            onToggleAdrRecord = { viewModel.toggleAdrRecording(segment.id) },
+                            onDeleteAdrGuide = { viewModel.deleteAdrGuide(segment.id) },
                             onEditSegment = { updated -> viewModel.updateSegment(updated) },
                             modifier = Modifier.clickable { viewModel.seekTo(segment.startMs) }
                         )

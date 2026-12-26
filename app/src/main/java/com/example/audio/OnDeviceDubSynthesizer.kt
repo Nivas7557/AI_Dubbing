@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.ai.verifyAppCheckBeforeAiCall
 import com.example.data.local.DialogueSegmentEntity
+import com.example.domain.model.AudioFxRackSettings
 import com.example.domain.model.DubLanguage
 import com.example.domain.model.EmotionTag
 import com.example.domain.model.ModulationSettings
@@ -49,15 +50,31 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.security.MessageDigest
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+
 private const val TAG = "NeuralDubSynth"
 private const val OUTPUT_SAMPLE_RATE = 24000
 private const val PRIMARY_TTS_MODEL = "gemini-3.1-flash-tts-preview"
 private const val FALLBACK_TTS_MODEL = "gemini-3.8-flash-tts"
-private const val PRIMARY_TTS_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TTS_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TTS_TIMEOUT_MS = 30_000L
+private const val FALLBACK_TTS_TIMEOUT_MS = 38_000L
+private const val MAX_BATCH_CUES = 6
 
 private val MALE_VOICES = listOf("Charon", "Orus", "Fenrir", "Puck", "Algenib")
 private val FEMALE_VOICES = listOf("Kore", "Aoede", "Leda", "Zephyr")
+private val FEMALE_SPEAKER_REGEX = Regex(
+    "\\b(female|woman|women|girl|lady|heroine|mother|mom|sister|daughter|alto|soprano|actress|queen|wife|aunt|grandma|she|her|feminine|kore|aoede|leda|zephyr)\\b",
+    RegexOption.IGNORE_CASE
+)
+private val MALE_SPEAKER_REGEX = Regex(
+    "\\b(male|man|men|boy|hero|father|dad|brother|son|baritone|tenor|deep|bass|actor|king|husband|uncle|grandpa|he|his|masculine|charon|orus|fenrir|puck|algenib)\\b",
+    RegexOption.IGNORE_CASE
+)
 private val RATE_REGEX = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
 private val FALLBACK_STATUS_REGEX = Regex("\\b(?:404|429|503|504)\\b")
 
@@ -76,14 +93,18 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         segments: List<DialogueSegmentEntity>,
         targetLanguage: DubLanguage,
         speakerBasePitchHz: Float,
+        speakerVoiceSummary: String = "",
         modulation: ModulationSettings,
         preferredVoice: StudioVoicePersona = StudioVoicePersona.AUTO,
         neuralTuning: NeuralEngineTuning = NeuralEngineTuning(),
+        adrGuideFiles: Map<Long, String> = emptyMap(),
+        useOfflineTtsFallback: Boolean = false,
+        fxRack: AudioFxRackSettings = AudioFxRackSettings(),
         onSegmentProgress: (completed: Int, total: Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val outputDir = File(context.filesDir, "dubs").apply { mkdirs() }
         val outputFile = File(outputDir, "dub_project_${projectId}.wav")
-        val cacheDir = File(context.cacheDir, "tts_cache_${projectId}").apply { mkdirs() }
+        val globalCacheDir = File(context.filesDir, "tts_global_cache").apply { mkdirs() }
         val totalSamples = ((totalDurationMs.coerceAtLeast(1000L) / 1000.0) * OUTPUT_SAMPLE_RATE).toInt()
         val masterBuffer = FloatArray(totalSamples)
 
@@ -92,112 +113,196 @@ class OnDeviceDubSynthesizer(private val context: Context) {
             return@withContext outputFile
         }
 
-        verifyAppCheckBeforeAiCall(context)
+        data class PreparedCue(
+            val index: Int,
+            val segment: DialogueSegmentEntity,
+            val cleanText: String,
+            val voiceName: String,
+            val emotion: EmotionTag,
+            val wordCurve: List<WordInflectionPoint>,
+            val expressiveText: String,
+            val cacheFile: File,
+            val adrFile: File?
+        )
 
         val speakerVoiceMap = mutableMapOf<String, String>()
-        val total = segments.size
-
-        segments.forEachIndexed { index, segment ->
-            onSegmentProgress(index, total)
+        val prepared = segments.mapIndexedNotNull { index, segment ->
             val cleanText = segment.dubbedText.trim()
-            if (cleanText.isNotEmpty()) {
-                val voiceName = speakerVoiceMap.getOrPut(segment.speakerId) {
-                    resolveVoiceForSpeaker(
-                        speakerId = segment.speakerId,
-                        speakerBasePitchHz = speakerBasePitchHz,
-                        preferredVoice = preferredVoice,
-                        speakerIndex = speakerVoiceMap.size
-                    )
-                }
-
-                val emotion = EmotionTag.fromRaw(segment.emotion)
-                val wordCurve = decodeWordInflections(
-                    json = segment.inflectionCurveJson,
-                    fallbackText = cleanText,
-                    fallbackEmotion = emotion,
-                    fallbackPitch = segment.pitchScale,
-                    fallbackEnergy = segment.energyLevel,
-                    fallbackSpeed = segment.speakingRate
+            if (cleanText.isEmpty()) return@mapIndexedNotNull null
+            val voiceName = speakerVoiceMap.getOrPut(segment.speakerId) {
+                resolveVoiceForSpeaker(
+                    speakerId = segment.speakerId,
+                    speakerVoiceSummary = speakerVoiceSummary,
+                    speakerBasePitchHz = speakerBasePitchHz,
+                    preferredVoice = preferredVoice,
+                    speakerIndex = speakerVoiceMap.size
                 )
-                val expressiveText = buildInflectedTtsPrompt(
-                    cleanText = cleanText,
-                    emotion = emotion,
-                    speakingRate = segment.speakingRate,
-                    energyLevel = segment.energyLevel,
-                    wordCurve = wordCurve
-                )
-
-                val cacheKey = "${voiceName}_${targetLanguage.isoCode}_${expressiveText.hashCode()}"
-                val cachedWav = File(cacheDir, "cue_${index}_${cacheKey}.wav")
-
-                val rawAudio24k = if (cachedWav.exists() && cachedWav.length() > 44) {
-                    readWavMonoFloat(cachedWav.readBytes())
-                } else {
-                    val generatedBytes = synthesizeWithGeminiNeuralTts(
-                        expressiveText = expressiveText,
-                        cleanText = cleanText,
-                        voiceName = voiceName
-                    )
-                    val decoded = decodeAudioTo24kFloat(
-                        bytes = generatedBytes.first,
-                        mimeType = generatedBytes.second
-                    )
-                    if (decoded.isNotEmpty()) {
-                        writeFloatWav(cachedWav, decoded, OUTPUT_SAMPLE_RATE)
-                    }
-                    decoded
-                }
-
-                if (rawAudio24k.isNotEmpty()) {
-                    val trimmed = trimSilence(rawAudio24k)
-                    val (warped, wordBounds) = applyVariableWordSpeedWsola(
-                        input = trimmed,
-                        wordCurve = wordCurve,
-                        segmentSpeed = segment.speakingRate
-                    )
-                    val nextStartMs = segments.getOrNull(index + 1)?.startMs ?: totalDurationMs
-                    val breathingEndMs = minOf(
-                        totalDurationMs,
-                        maxOf(segment.endMs, minOf(segment.endMs + 420L, nextStartMs - 70L))
-                    )
-                    val availableWindowMs = (breathingEndMs - segment.startMs).coerceAtLeast(400L)
-                    val maxAllowedSamples = ((availableWindowMs / 1000.0) * OUTPUT_SAMPLE_RATE).toInt()
-
-                    val (fitted, fittedBounds) = if (warped.size > (maxAllowedSamples * 1.08).toInt() && maxAllowedSamples > 1200) {
-                        val minStretchedSamples = (warped.size / 1.28).toInt()
-                        val targetLen = maxOf(maxAllowedSamples, minStretchedSamples)
-                        val compressed = wsolaTimeCompress(warped, targetLen).copyOf(minOf(maxAllowedSamples, targetLen))
-                        val scale = compressed.size.toFloat() / warped.size.coerceAtLeast(1)
-                        val rescaled = wordBounds.map { (s, e) ->
-                            (s * scale).toInt().coerceIn(0, compressed.size) to
-                                (e * scale).toInt().coerceIn(0, compressed.size)
-                        }
-                        compressed to rescaled
-                    } else {
-                        warped to wordBounds
-                    }
-
-                    val processed = applyCurveAndTimberShaping(
-                        samples = fitted,
-                        throatDepth = modulation.throatDepth,
-                        energyLevel = segment.energyLevel,
-                        emotion = emotion,
-                        wordCurve = wordCurve,
-                        wordBounds = fittedBounds,
-                        tuning = neuralTuning
-                    )
-
-                    val startSample = (((segment.startMs + modulation.lipOffsetMs)
-                        .coerceAtLeast(0L) / 1000.0) * OUTPUT_SAMPLE_RATE).toInt()
-                    mixIntoMaster(masterBuffer, processed, startSample)
-                }
             }
-            onSegmentProgress(index + 1, total)
+            val emotion = EmotionTag.fromRaw(segment.emotion)
+            val wordCurve = decodeWordInflections(
+                json = segment.inflectionCurveJson,
+                fallbackText = cleanText,
+                fallbackEmotion = emotion,
+                fallbackPitch = segment.pitchScale,
+                fallbackEnergy = segment.energyLevel,
+                fallbackSpeed = segment.speakingRate
+            )
+            val expressiveText = buildInflectedTtsPrompt(
+                cleanText = cleanText,
+                emotion = emotion,
+                speakingRate = segment.speakingRate,
+                energyLevel = segment.energyLevel,
+                wordCurve = wordCurve
+            )
+            val digest = sha256Short("${voiceName}|${targetLanguage.isoCode}|${expressiveText}")
+            val cacheFile = File(globalCacheDir, "tts_${voiceName}_${targetLanguage.isoCode}_${digest}.wav")
+            val adrFile = adrGuideFiles[segment.id]?.let { File(it) }?.takeIf { it.exists() && it.length() > 100L }
+            PreparedCue(
+                index = index,
+                segment = segment,
+                cleanText = cleanText,
+                voiceName = voiceName,
+                emotion = emotion,
+                wordCurve = wordCurve,
+                expressiveText = expressiveText,
+                cacheFile = cacheFile,
+                adrFile = adrFile
+            )
         }
 
+        val audioByIndex = mutableMapOf<Int, FloatArray>()
+        val uncachedForGemini = mutableListOf<PreparedCue>()
+
+        prepared.forEach { cue ->
+            when {
+                cue.adrFile != null -> {
+                    audioByIndex[cue.index] = readWavMonoFloat(cue.adrFile.readBytes())
+                }
+                cue.cacheFile.exists() && cue.cacheFile.length() > 44 -> {
+                    audioByIndex[cue.index] = readWavMonoFloat(cue.cacheFile.readBytes())
+                }
+                else -> uncachedForGemini.add(cue)
+            }
+        }
+
+        val total = segments.size
+        onSegmentProgress(audioByIndex.size, total)
+
+        if (uncachedForGemini.isNotEmpty()) {
+            if (useOfflineTtsFallback) {
+                uncachedForGemini.forEach { cue ->
+                    val offlineAudio = synthesizeWithAndroidOfflineTts(
+                        text = cue.cleanText,
+                        language = targetLanguage,
+                        pitch = cue.segment.pitchScale,
+                        rate = cue.segment.speakingRate
+                    )
+                    if (offlineAudio.isNotEmpty()) {
+                        audioByIndex[cue.index] = offlineAudio
+                    }
+                    onSegmentProgress(audioByIndex.size, total)
+                }
+            } else {
+                verifyAppCheckBeforeAiCall(context)
+                // Batch cues sharing the same voice into 1 single Gemini TTS request (up to 6 cues/call)
+                val groupedByVoice = uncachedForGemini.groupBy { it.voiceName }
+                groupedByVoice.forEach { (voiceName, voiceCues) ->
+                    voiceCues.chunked(MAX_BATCH_CUES).forEach { batch ->
+                        if (batch.size == 1) {
+                            val cue = batch.first()
+                            val generatedBytes = synthesizeWithGeminiNeuralTts(
+                                expressiveText = cue.expressiveText,
+                                cleanText = cue.cleanText,
+                                voiceName = voiceName
+                            )
+                            val decoded = decodeAudioTo24kFloat(generatedBytes.first, generatedBytes.second)
+                            if (decoded.isNotEmpty()) {
+                                writeFloatWav(cue.cacheFile, decoded, OUTPUT_SAMPLE_RATE)
+                                audioByIndex[cue.index] = decoded
+                            }
+                            onSegmentProgress(audioByIndex.size, total)
+                        } else {
+                            val batchPrompt = batch.joinToString("\n\n... ... ...\n\n") { it.expressiveText }
+                            val batchFallback = batch.joinToString("\n\n... ... ...\n\n") { it.cleanText }
+                            val generatedBytes = synthesizeWithGeminiNeuralTts(
+                                expressiveText = batchPrompt,
+                                cleanText = batchFallback,
+                                voiceName = voiceName
+                            )
+                            val combined = decodeAudioTo24kFloat(generatedBytes.first, generatedBytes.second)
+                            val sliced = splitBatchedAudioBySilence(
+                                audio = combined,
+                                weights = batch.map { it.cleanText.length.coerceAtLeast(4).toFloat() }
+                            )
+                            batch.forEachIndexed { idx, cue ->
+                                val part = sliced.getOrNull(idx) ?: FloatArray(0)
+                                if (part.isNotEmpty()) {
+                                    writeFloatWav(cue.cacheFile, part, OUTPUT_SAMPLE_RATE)
+                                    audioByIndex[cue.index] = part
+                                }
+                            }
+                            onSegmentProgress(audioByIndex.size, total)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mix and apply intra-word speed/pitch/loudness/timber DSP locally (zero quota!)
+        prepared.forEach { cue ->
+            val rawAudio24k = audioByIndex[cue.index] ?: FloatArray(0)
+            if (rawAudio24k.isNotEmpty()) {
+                val trimmed = trimSilence(rawAudio24k)
+                val (warped, wordBounds) = applyVariableWordSpeedWsola(
+                    input = trimmed,
+                    wordCurve = cue.wordCurve,
+                    segmentSpeed = cue.segment.speakingRate
+                )
+                val nextStartMs = segments.getOrNull(cue.index + 1)?.startMs ?: totalDurationMs
+                val breathingEndMs = minOf(
+                    totalDurationMs,
+                    maxOf(cue.segment.endMs, minOf(cue.segment.endMs + 420L, nextStartMs - 70L))
+                )
+                val availableWindowMs = (breathingEndMs - cue.segment.startMs).coerceAtLeast(400L)
+                val maxAllowedSamples = ((availableWindowMs / 1000.0) * OUTPUT_SAMPLE_RATE).toInt()
+
+                val (fitted, fittedBounds) = if (warped.size > (maxAllowedSamples * 1.08).toInt() && maxAllowedSamples > 1200) {
+                    val minStretchedSamples = (warped.size / 1.28).toInt()
+                    val targetLen = maxOf(maxAllowedSamples, minStretchedSamples)
+                    val compressed = wsolaTimeCompress(warped, targetLen).copyOf(minOf(maxAllowedSamples, targetLen))
+                    val scale = compressed.size.toFloat() / warped.size.coerceAtLeast(1)
+                    val rescaled = wordBounds.map { (s, e) ->
+                        (s * scale).toInt().coerceIn(0, compressed.size) to
+                            (e * scale).toInt().coerceIn(0, compressed.size)
+                    }
+                    compressed to rescaled
+                } else {
+                    warped to wordBounds
+                }
+
+                val processed = applyCurveAndTimberShaping(
+                    samples = fitted,
+                    throatDepth = modulation.throatDepth,
+                    energyLevel = cue.segment.energyLevel,
+                    emotion = cue.emotion,
+                    wordCurve = cue.wordCurve,
+                    wordBounds = fittedBounds,
+                    tuning = neuralTuning
+                )
+
+                val startSample = (((cue.segment.startMs + modulation.lipOffsetMs)
+                    .coerceAtLeast(0L) / 1000.0) * OUTPUT_SAMPLE_RATE).toInt()
+                mixIntoMaster(masterBuffer, processed, startSample)
+            }
+            onSegmentProgress((cue.index + 1).coerceAtMost(total), total)
+        }
+
+        // Studio Audio Effects Rack (Noise Reduction -> Echo/Delay -> Schroeder Reverb)
+        val fxMaster = AudioFxRackProcessor.applyRack(masterBuffer, OUTPUT_SAMPLE_RATE, fxRack)
+
         // Transparent soft limiter only near full-scale peaks so studio speech stays uncolored
-        val pcmOut = ShortArray(masterBuffer.size) { i ->
-            val x = masterBuffer[i]
+        val pcmOut = ShortArray(fxMaster.size) { i ->
+            val x = fxMaster[i]
             val limited = if (abs(x) <= 0.90f) {
                 x
             } else {
@@ -212,11 +317,12 @@ class OnDeviceDubSynthesizer(private val context: Context) {
 
     private fun resolveVoiceForSpeaker(
         speakerId: String,
+        speakerVoiceSummary: String,
         speakerBasePitchHz: Float,
         preferredVoice: StudioVoicePersona,
         speakerIndex: Int
     ): String {
-        // Explicit per-cue voice override (e.g., user chose Charon or Kore on this specific cue)
+        // Explicit per-cue voice override (e.g., user chose Kore or Charon on this specific cue)
         StudioVoicePersona.fromRaw(speakerId)?.let { explicit ->
             return explicit.apiVoiceName
         }
@@ -225,26 +331,142 @@ class OnDeviceDubSynthesizer(private val context: Context) {
             return preferredVoice.apiVoiceName
         }
 
-        val lower = speakerId.lowercase(Locale.US)
-        val isExplicitFemale = listOf(
-            "female", "woman", "girl", "lady", "heroine", "mother", "mom", "sister", "daughter", "alto", "soprano"
-        ).any { it in lower }
-        val isExplicitMale = listOf(
-            "male", "man", "boy", "hero", "father", "dad", "brother", "son", "baritone", "tenor", "deep", "bass"
-        ).any { it in lower }
+        // Check female FIRST with word-boundary regex so "female", "woman", "heroine" NEVER match "male"/"man"/"hero"
+        val idHasFemale = FEMALE_SPEAKER_REGEX.containsMatchIn(speakerId)
+        val idHasMale = MALE_SPEAKER_REGEX.containsMatchIn(speakerId)
+        val summaryHasFemale = FEMALE_SPEAKER_REGEX.containsMatchIn(speakerVoiceSummary)
+        val summaryHasMale = MALE_SPEAKER_REGEX.containsMatchIn(speakerVoiceSummary)
 
         val useFemale = when {
-            isExplicitFemale && !isExplicitMale -> true
-            isExplicitMale -> false
-            else -> speakerBasePitchHz >= 158f
+            idHasFemale && !idHasMale -> true
+            idHasMale && !idHasFemale -> false
+            idHasFemale -> true
+            summaryHasFemale && !summaryHasMale -> true
+            summaryHasMale && !summaryHasFemale -> false
+            else -> speakerBasePitchHz >= 152f
         }
 
         val pool = if (useFemale) FEMALE_VOICES else MALE_VOICES
         return if (speakerIndex == 0 && !useFemale && speakerBasePitchHz < 120f) {
             "Charon"
+        } else if (speakerIndex == 0 && useFemale) {
+            "Kore"
         } else {
             pool[speakerIndex % pool.size]
         }
+    }
+
+    private fun splitBatchedAudioBySilence(
+        audio: FloatArray,
+        weights: List<Float>
+    ): List<FloatArray> {
+        val count = weights.size
+        if (count <= 1 || audio.size < count * 800) {
+            return List(count) { if (it == 0) audio else FloatArray(0) }
+        }
+        val totalWeight = weights.sum().coerceAtLeast(1f)
+        val frameSize = 240 // 10ms RMS window at 24 kHz
+        val searchRadius = (OUTPUT_SAMPLE_RATE * 1.15f).toInt()
+
+        val splitPoints = IntArray(count + 1)
+        splitPoints[0] = 0
+        splitPoints[count] = audio.size
+
+        var accumWeight = 0f
+        for (k in 1 until count) {
+            accumWeight += weights[k - 1]
+            val nominal = ((accumWeight / totalWeight) * audio.size).toInt()
+            val prevMin = splitPoints[k - 1] + 600
+            val nextMax = audio.size - (count - k) * 600
+            val winStart = (nominal - searchRadius).coerceIn(prevMin, nextMax)
+            val winEnd = (nominal + searchRadius).coerceIn(winStart, nextMax)
+
+            var bestPos = nominal.coerceIn(prevMin, nextMax)
+            var bestScore = Float.POSITIVE_INFINITY
+            var pos = winStart
+            while (pos + frameSize < winEnd) {
+                var sumSq = 0f
+                for (i in 0 until frameSize) {
+                    val s = audio[pos + i]
+                    sumSq += s * s
+                }
+                val rms = sqrt(sumSq / frameSize)
+                val distPenalty = (abs(pos - nominal).toFloat() / searchRadius) * 0.015f
+                val score = rms + distPenalty
+                if (score < bestScore) {
+                    bestScore = score
+                    bestPos = pos + frameSize / 2
+                }
+                pos += frameSize
+            }
+            splitPoints[k] = bestPos
+        }
+
+        return List(count) { idx ->
+            val s = splitPoints[idx].coerceIn(0, audio.size - 1)
+            val e = splitPoints[idx + 1].coerceIn(s + 1, audio.size)
+            audio.copyOfRange(s, e)
+        }
+    }
+
+    private suspend fun synthesizeWithAndroidOfflineTts(
+        text: String,
+        language: DubLanguage,
+        pitch: Float,
+        rate: Float
+    ): FloatArray = suspendCancellableCoroutine { cont ->
+        val tmpWav = File(context.cacheDir, "offline_tts_${UUID.randomUUID()}.wav")
+        var ttsRef: TextToSpeech? = null
+        ttsRef = TextToSpeech(context) { status ->
+            val engine = ttsRef
+            if (status != TextToSpeech.SUCCESS || engine == null) {
+                engine?.shutdown()
+                if (cont.isActive) cont.resume(FloatArray(0))
+                return@TextToSpeech
+            }
+            val locale = Locale.forLanguageTag(language.localeTag)
+            engine.language = locale
+            engine.setPitch(pitch.coerceIn(0.65f, 1.45f))
+            engine.setSpeechRate(rate.coerceIn(0.65f, 1.5f))
+            val uttId = UUID.randomUUID().toString()
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    val samples = runCatching {
+                        if (tmpWav.exists()) readWavMonoFloat(tmpWav.readBytes()) else FloatArray(0)
+                    }.getOrDefault(FloatArray(0))
+                    runCatching { tmpWav.delete() }
+                    engine.shutdown()
+                    if (cont.isActive) cont.resume(samples)
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    runCatching { tmpWav.delete() }
+                    engine.shutdown()
+                    if (cont.isActive) cont.resume(FloatArray(0))
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    runCatching { tmpWav.delete() }
+                    engine.shutdown()
+                    if (cont.isActive) cont.resume(FloatArray(0))
+                }
+            })
+            val res = engine.synthesizeToFile(text, null, tmpWav, uttId)
+            if (res != TextToSpeech.SUCCESS) {
+                runCatching { tmpWav.delete() }
+                engine.shutdown()
+                if (cont.isActive) cont.resume(FloatArray(0))
+            }
+        }
+        cont.invokeOnCancellation {
+            runCatching { ttsRef?.stop(); ttsRef?.shutdown() }
+            runCatching { tmpWav.delete() }
+        }
+    }
+
+    private fun sha256Short(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
     }
 
     @OptIn(PublicPreviewAPI::class)

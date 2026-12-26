@@ -2,32 +2,43 @@ package com.example.domain.model
 
 import java.util.Locale
 
-enum class DubEngineMode(val displayName: String, val subtitle: String) {
+enum class DubEngineMode(val displayName: String, val subtitle: String, val optionBadge: String) {
     ON_DEVICE_GEMINI(
-        displayName = "Built-in Gemini Neural Voice",
-        subtitle = "Natural Gemini 3.1 studio actors matched to speaker tone & emotion"
+        displayName = "Option 1 • Phone Instant (Gemini + ADR)",
+        subtitle = "Batched Gemini Neural TTS (5–10× less quota) + Mic ADR guide + offline backup",
+        optionBadge = "OPTION 1"
     ),
     COLAB_GPU_PRO(
-        displayName = "Linked Free Colab GPU (1:1 Clone)",
-        subtitle = "Demucs vocal split + Seed-VC original voice clone + lossless MP4"
+        displayName = "Option 2 • Cinema 1:1 Clone (GPU)",
+        subtitle = "Actor sample extractor + Mic ADR / Gemini driver → IndicF5 & Seed-VC (No robotic Edge-TTS)",
+        optionBadge = "OPTION 2"
     )
+}
+
+enum class VoiceGender(val label: String) {
+    AUTO("Auto"),
+    FEMALE("Female"),
+    MALE("Male")
 }
 
 enum class StudioVoicePersona(
     val displayName: String,
     val toneLabel: String,
-    val apiVoiceName: String
+    val apiVoiceName: String,
+    val gender: VoiceGender
 ) {
-    AUTO("Auto Match", "Matches speaker pitch & gender", "Charon"),
-    CHARON("Charon", "Deep Cinema Male", "Charon"),
-    ORUS("Orus", "Firm Baritone Male", "Orus"),
-    FENRIR("Fenrir", "Intense Dynamic Male", "Fenrir"),
-    PUCK("Puck", "Youthful Upbeat Male", "Puck"),
-    ALGENIB("Algenib", "Gravelly Deep Male", "Algenib"),
-    KORE("Kore", "Warm Firm Female", "Kore"),
-    AOEDE("Aoede", "Breezy Natural Female", "Aoede"),
-    LEDA("Leda", "Bright Youthful Female", "Leda"),
-    ZEPHYR("Zephyr", "Clear Expressive Voice", "Zephyr");
+    AUTO("Auto Match", "Matches speaker gender & pitch", "Charon", VoiceGender.AUTO),
+    // Female Studio Voices
+    KORE("Kore", "Warm Firm Female", "Kore", VoiceGender.FEMALE),
+    AOEDE("Aoede", "Breezy Natural Female", "Aoede", VoiceGender.FEMALE),
+    LEDA("Leda", "Bright Youthful Female", "Leda", VoiceGender.FEMALE),
+    ZEPHYR("Zephyr", "Clear Expressive Female", "Zephyr", VoiceGender.FEMALE),
+    // Male Studio Voices
+    CHARON("Charon", "Deep Cinema Male", "Charon", VoiceGender.MALE),
+    ORUS("Orus", "Firm Baritone Male", "Orus", VoiceGender.MALE),
+    FENRIR("Fenrir", "Intense Dynamic Male", "Fenrir", VoiceGender.MALE),
+    PUCK("Puck", "Youthful Upbeat Male", "Puck", VoiceGender.MALE),
+    ALGENIB("Algenib", "Gravelly Deep Male", "Algenib", VoiceGender.MALE);
 
     companion object {
         fun fromRaw(raw: String): StudioVoicePersona? {
@@ -38,7 +49,51 @@ enum class StudioVoicePersona(
                     it.displayName.equals(clean, ignoreCase = true))
             }
         }
+
+        fun byGender(gender: VoiceGender): List<StudioVoicePersona> = when (gender) {
+            VoiceGender.AUTO -> listOf(AUTO)
+            VoiceGender.FEMALE -> entries.filter { it.gender == VoiceGender.FEMALE }
+            VoiceGender.MALE -> entries.filter { it.gender == VoiceGender.MALE }
+        }
     }
+}
+
+data class QuotaLimitInfo(
+    val modelName: String,
+    val dailyLimit: Int?,
+    val retryInLabel: String?,
+    val summary: String
+)
+
+private val QUOTA_LIMIT_REGEX = Regex("limit:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+private val QUOTA_MODEL_REGEX = Regex("model:\\s*([a-zA-Z0-9._-]+)", RegexOption.IGNORE_CASE)
+private val QUOTA_RETRY_REGEX = Regex("retry in\\s+([0-9hms.]+)", RegexOption.IGNORE_CASE)
+
+fun parseQuotaLimitError(rawMessage: String): QuotaLimitInfo? {
+    val low = rawMessage.lowercase(Locale.US)
+    val isQuota = "quota" in low || "rate limit" in low || "429" in low || "resource_exhausted" in low
+    if (!isQuota) return null
+    val limit = QUOTA_LIMIT_REGEX.find(rawMessage)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    val model = QUOTA_MODEL_REGEX.find(rawMessage)?.groupValues?.getOrNull(1) ?: "Gemini TTS"
+    val retryRaw = QUOTA_RETRY_REGEX.find(rawMessage)?.groupValues?.getOrNull(1)
+    val retryClean = retryRaw?.substringBefore('.')?.let { raw ->
+        if (!raw.endsWith("s") && raw.contains("m")) raw else raw
+    }
+    val summary = buildString {
+        append("Free-tier daily limit reached on $model")
+        if (limit != null) append(" ($limit req/day)")
+        append(". ")
+        if (!retryClean.isNullOrBlank()) {
+            append("Resets in ~$retryClean. ")
+        }
+        append("Use Offline TTS, Record Mic ADR, or switch to Option 2 GPU Clone (unlimited).")
+    }
+    return QuotaLimitInfo(
+        modelName = model,
+        dailyLimit = limit,
+        retryInLabel = retryClean,
+        summary = summary
+    )
 }
 
 enum class ProjectStatus(val label: String) {
@@ -183,6 +238,103 @@ data class ModulationSettings(
     val bgmBalance: Float = 0.35f,
     val lipOffsetMs: Int = 0
 )
+
+data class AudioFxRackSettings(
+    val enabled: Boolean = true,
+    val noiseReductionEnabled: Boolean = true,
+    val noiseReductionStrength: Float = 0.40f,
+    val reverbEnabled: Boolean = false,
+    val reverbRoomSize: Float = 0.38f,
+    val reverbWetMix: Float = 0.20f,
+    val echoEnabled: Boolean = false,
+    val echoDelayMs: Int = 240,
+    val echoFeedback: Float = 0.32f,
+    val echoWetMix: Float = 0.18f
+) {
+    val activeModuleCount: Int
+        get() = if (!enabled) 0 else {
+            (if (noiseReductionEnabled && noiseReductionStrength > 0.02f) 1 else 0) +
+                (if (reverbEnabled && reverbWetMix > 0.02f) 1 else 0) +
+                (if (echoEnabled && echoWetMix > 0.02f) 1 else 0)
+        }
+}
+
+enum class AudioFxPreset(
+    val displayName: String,
+    val settings: AudioFxRackSettings
+) {
+    CLEAN_STUDIO(
+        "Clean Studio",
+        AudioFxRackSettings(
+            enabled = true,
+            noiseReductionEnabled = true,
+            noiseReductionStrength = 0.45f,
+            reverbEnabled = false,
+            echoEnabled = false
+        )
+    ),
+    CINEMA_ROOM(
+        "Cinema Room",
+        AudioFxRackSettings(
+            enabled = true,
+            noiseReductionEnabled = true,
+            noiseReductionStrength = 0.40f,
+            reverbEnabled = true,
+            reverbRoomSize = 0.38f,
+            reverbWetMix = 0.20f,
+            echoEnabled = false
+        )
+    ),
+    EPIC_HALL(
+        "Epic Hall",
+        AudioFxRackSettings(
+            enabled = true,
+            noiseReductionEnabled = true,
+            noiseReductionStrength = 0.35f,
+            reverbEnabled = true,
+            reverbRoomSize = 0.78f,
+            reverbWetMix = 0.36f,
+            echoEnabled = true,
+            echoDelayMs = 280,
+            echoFeedback = 0.28f,
+            echoWetMix = 0.16f
+        )
+    ),
+    CAVE_DRAMATIC(
+        "Cave / Drama",
+        AudioFxRackSettings(
+            enabled = true,
+            noiseReductionEnabled = true,
+            noiseReductionStrength = 0.30f,
+            reverbEnabled = true,
+            reverbRoomSize = 0.88f,
+            reverbWetMix = 0.44f,
+            echoEnabled = true,
+            echoDelayMs = 420,
+            echoFeedback = 0.48f,
+            echoWetMix = 0.28f
+        )
+    ),
+    PODCAST_DRY(
+        "Podcast Dry",
+        AudioFxRackSettings(
+            enabled = true,
+            noiseReductionEnabled = true,
+            noiseReductionStrength = 0.72f,
+            reverbEnabled = false,
+            echoEnabled = false
+        )
+    ),
+    BYPASS_RAW(
+        "Bypass",
+        AudioFxRackSettings(
+            enabled = false,
+            noiseReductionEnabled = false,
+            reverbEnabled = false,
+            echoEnabled = false
+        )
+    )
+}
 
 enum class NeuralTuningPreset(
     val displayName: String,

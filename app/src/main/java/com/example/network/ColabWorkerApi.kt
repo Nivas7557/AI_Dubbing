@@ -2,6 +2,7 @@ package com.example.network
 
 import android.content.Context
 import com.example.data.local.DialogueSegmentEntity
+import com.example.domain.model.AudioFxRackSettings
 import com.example.domain.model.EmotionTag
 import com.example.domain.model.NeuralEngineTuning
 import com.example.domain.model.decodeWordInflections
@@ -65,7 +66,11 @@ interface ColabWorkerApi {
         @Part("enable_lip_sync") enableLipSync: okhttp3.RequestBody,
         @Part("preserve_bgm") preserveBgm: okhttp3.RequestBody,
         @Part("segments_json") segmentsJson: okhttp3.RequestBody,
-        @Part("neural_tuning_json") neuralTuningJson: okhttp3.RequestBody
+        @Part("neural_tuning_json") neuralTuningJson: okhttp3.RequestBody,
+        @Part("clone_engine") cloneEngine: okhttp3.RequestBody,
+        @Part("audio_fx_json") audioFxJson: okhttp3.RequestBody,
+        @Part referenceWav: MultipartBody.Part? = null,
+        @Part driverFiles: List<MultipartBody.Part> = emptyList()
     ): ColabDubSubmitResponse
 
     @GET("api/jobs/{jobId}")
@@ -104,7 +109,7 @@ class ColabWorkerClient(private val context: Context) {
         withContext(Dispatchers.IO) {
             runCatching {
                 require(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) {
-                    "Enter a valid https:// tunnel URL from Google Colab."
+                    "Enter a valid https:// tunnel URL from your GPU worker (Colab / Kaggle / HF / PC)."
                 }
                 val startNs = System.nanoTime()
                 val health = buildApi(baseUrl).checkHealth()
@@ -126,19 +131,30 @@ class ColabWorkerClient(private val context: Context) {
         preserveBgm: Boolean,
         segments: List<DialogueSegmentEntity>,
         neuralTuning: NeuralEngineTuning = NeuralEngineTuning(),
+        audioFxRack: AudioFxRackSettings = AudioFxRackSettings(),
+        referenceSampleWav: File? = null,
+        adrGuideFiles: Map<Long, String> = emptyMap(),
         onProgress: (stage: String, percent: Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val api = buildApi(baseUrl)
-        onProgress("Uploading video to Free Colab GPU...", 8)
+        onProgress("Uploading video, voice sample & ADR guides to GPU...", 8)
 
         val videoPart = MultipartBody.Part.createFormData(
             "video",
             localVideoFile.name,
             localVideoFile.asRequestBody("video/mp4".toMediaType())
         )
+        val refPart = referenceSampleWav?.takeIf { it.exists() && it.length() > 100L }?.let { f ->
+            MultipartBody.Part.createFormData(
+                "reference_wav",
+                f.name,
+                f.asRequestBody("audio/wav".toMediaType())
+            )
+        }
+        val driverParts = mutableListOf<MultipartBody.Part>()
         val textPlain = "text/plain".toMediaType()
         val segmentsPayload = JSONArray().apply {
-            segments.forEach { s ->
+            segments.forEachIndexed { idx, s ->
                 val emotion = EmotionTag.fromRaw(s.emotion)
                 val curve = decodeWordInflections(
                     json = s.inflectionCurveJson,
@@ -164,6 +180,17 @@ class ColabWorkerClient(private val context: Context) {
                         })
                     }
                 }
+                val driverFile = adrGuideFiles[s.id]?.let { File(it) }?.takeIf { it.exists() && it.length() > 100L }
+                val driverFilename = driverFile?.let { "driver_${idx}.wav" }
+                if (driverFile != null && driverFilename != null) {
+                    driverParts.add(
+                        MultipartBody.Part.createFormData(
+                            "driver_files",
+                            driverFilename,
+                            driverFile.asRequestBody("audio/wav".toMediaType())
+                        )
+                    )
+                }
                 put(JSONObject().apply {
                     put("start_ms", s.startMs)
                     put("end_ms", s.endMs)
@@ -173,6 +200,7 @@ class ColabWorkerClient(private val context: Context) {
                     put("pitch_scale", s.pitchScale)
                     put("speaking_rate", s.speakingRate)
                     put("energy_level", s.energyLevel)
+                    put("driver_filename", driverFilename ?: "")
                     put("word_inflections", curveArr)
                 })
             }
@@ -188,13 +216,30 @@ class ColabWorkerClient(private val context: Context) {
             put("f0_condition", neuralTuning.f0Conditioning)
         }.toString()
 
+        val audioFxPayload = JSONObject().apply {
+            put("enabled", audioFxRack.enabled)
+            put("nr_enabled", audioFxRack.noiseReductionEnabled)
+            put("nr_strength", audioFxRack.noiseReductionStrength)
+            put("reverb_enabled", audioFxRack.reverbEnabled)
+            put("reverb_room", audioFxRack.reverbRoomSize)
+            put("reverb_wet", audioFxRack.reverbWetMix)
+            put("echo_enabled", audioFxRack.echoEnabled)
+            put("echo_delay_ms", audioFxRack.echoDelayMs)
+            put("echo_feedback", audioFxRack.echoFeedback)
+            put("echo_wet", audioFxRack.echoWetMix)
+        }.toString()
+
         val submitResp = api.submitDubJob(
             video = videoPart,
             targetLanguage = targetLanguageCode.toRequestBody(textPlain),
             enableLipSync = enableVisualLipSync.toString().toRequestBody(textPlain),
             preserveBgm = preserveBgm.toString().toRequestBody(textPlain),
             segmentsJson = segmentsPayload.toRequestBody("application/json".toMediaType()),
-            neuralTuningJson = tuningPayload.toRequestBody("application/json".toMediaType())
+            neuralTuningJson = tuningPayload.toRequestBody("application/json".toMediaType()),
+            cloneEngine = "indicf5_seedvc".toRequestBody(textPlain),
+            audioFxJson = audioFxPayload.toRequestBody("application/json".toMediaType()),
+            referenceWav = refPart,
+            driverFiles = driverParts
         )
 
         var resultUrl: String? = null

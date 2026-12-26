@@ -11,6 +11,8 @@ import com.example.data.local.DialogueSegmentEntity
 import com.example.data.local.DubProjectEntity
 import com.example.data.local.StudioSettings
 import com.example.di.AppContainer
+import com.example.domain.model.AudioFxPreset
+import com.example.domain.model.AudioFxRackSettings
 import com.example.domain.model.DubEngineMode
 import com.example.domain.model.DubLanguage
 import com.example.domain.model.EmotionTag
@@ -18,6 +20,7 @@ import com.example.domain.model.ModulationSettings
 import com.example.domain.model.NeuralEngineTuning
 import com.example.domain.model.NeuralTuningPreset
 import com.example.domain.model.ProjectStatus
+import com.example.domain.model.QuotaLimitInfo
 import com.example.domain.model.SegmentWaveformData
 import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.VideoTelemetry
@@ -25,6 +28,7 @@ import com.example.domain.model.WordContourShape
 import com.example.domain.model.WordInflectionEffect
 import com.example.domain.model.WordInflectionPoint
 import com.example.domain.model.buildDefaultWordInflections
+import com.example.domain.model.parseQuotaLimitError
 import com.example.domain.model.decodeWordInflections
 import com.example.domain.model.encodeWordInflections
 import com.example.media.ActiveAudioTrack
@@ -51,7 +55,8 @@ sealed interface PipelineUiState {
     data class Error(
         val message: String,
         val debugToken: String? = null,
-        val firebaseProjectId: String? = null
+        val firebaseProjectId: String? = null,
+        val quotaInfo: QuotaLimitInfo? = null
     ) : PipelineUiState
 }
 
@@ -86,11 +91,21 @@ class DubProjectViewModel(
     val neuralTuning: StateFlow<NeuralEngineTuning> = _neuralTuning.asStateFlow()
     private var tuningPersistJob: Job? = null
 
-    private val _segmentWaveforms = MutableStateFlow<Map<Long, SegmentWaveformData>>(emptyMap())
-    val segmentWaveforms: StateFlow<Map<Long, SegmentWaveformData>> = _segmentWaveforms.asStateFlow()
+    private val _audioFxRack = MutableStateFlow(AudioFxRackSettings())
+    val audioFxRack: StateFlow<AudioFxRackSettings> = _audioFxRack.asStateFlow()
+    private var fxPersistJob: Job? = null
 
     private val _segmentWaveforms = MutableStateFlow<Map<Long, SegmentWaveformData>>(emptyMap())
     val segmentWaveforms: StateFlow<Map<Long, SegmentWaveformData>> = _segmentWaveforms.asStateFlow()
+
+    private val _adrGuideFiles = MutableStateFlow<Map<Long, String>>(emptyMap())
+    val adrGuideFiles: StateFlow<Map<Long, String>> = _adrGuideFiles.asStateFlow()
+
+    private val _recordingAdrSegmentId = MutableStateFlow<Long?>(null)
+    val recordingAdrSegmentId: StateFlow<Long?> = _recordingAdrSegmentId.asStateFlow()
+
+    private val _actorSamplePath = MutableStateFlow<String?>(null)
+    val actorSamplePath: StateFlow<String?> = _actorSamplePath.asStateFlow()
 
     private var playerControllerInstance: VoxDubPlayerController? = null
     private val playerController: VoxDubPlayerController
@@ -112,7 +127,9 @@ class DubProjectViewModel(
 
     init {
         viewModelScope.launch {
-            _neuralTuning.value = container.settingsRepository.settings.first().neuralTuning
+            val initialSettings = container.settingsRepository.settings.first()
+            _neuralTuning.value = initialSettings.neuralTuning
+            _audioFxRack.value = initialSettings.audioFxRack
             val saved = container.projectRepository.getProject(projectId) ?: return@launch
             val mod = ModulationSettings(
                 pitchShift = saved.pitchShift,
@@ -122,6 +139,13 @@ class DubProjectViewModel(
             )
             _modulationState.value = mod
             playerControllerInstance?.updateModulation(mod.bgmBalance, mod.pitchShift, mod.lipOffsetMs)
+
+            val existingRef = File(container.appContext.filesDir, "speaker_refs/actor_ref_${projectId}.wav")
+            if (existingRef.exists() && existingRef.length() > 100L) {
+                _actorSamplePath.value = existingRef.absolutePath
+            }
+            val segIds = container.projectRepository.getSegments(projectId).map { it.id }
+            _adrGuideFiles.value = container.micGuideRecorder.getExistingAdrMap(projectId, segIds)
         }
     }
 
@@ -225,6 +249,41 @@ class DubProjectViewModel(
         }
     }
 
+    fun updateAudioFxRack(fx: AudioFxRackSettings) {
+        val clamped = fx.copy(
+            noiseReductionStrength = fx.noiseReductionStrength.coerceIn(0f, 1f),
+            reverbRoomSize = fx.reverbRoomSize.coerceIn(0.1f, 1f),
+            reverbWetMix = fx.reverbWetMix.coerceIn(0f, 0.85f),
+            echoDelayMs = fx.echoDelayMs.coerceIn(60, 750),
+            echoFeedback = fx.echoFeedback.coerceIn(0.05f, 0.75f),
+            echoWetMix = fx.echoWetMix.coerceIn(0f, 0.85f)
+        )
+        _audioFxRack.value = clamped
+        fxPersistJob?.cancel()
+        fxPersistJob = viewModelScope.launch {
+            delay(150L)
+            container.settingsRepository.updateAudioFxRack(clamped)
+        }
+    }
+
+    fun applyAudioFxPreset(preset: AudioFxPreset) {
+        _audioFxRack.value = preset.settings
+        fxPersistJob?.cancel()
+        fxPersistJob = viewModelScope.launch {
+            container.settingsRepository.updateAudioFxRack(preset.settings)
+        }
+    }
+
+    fun applyFxRackAndReRender() {
+        viewModelScope.launch {
+            container.settingsRepository.updateAudioFxRack(_audioFxRack.value)
+            val current = container.projectRepository.getProject(projectId) ?: return@launch
+            val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
+                .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
+            synthesizeDubTrack(activeMode) {}
+        }
+    }
+
     fun saveSegmentWordCurve(
         segmentId: Long,
         points: List<WordInflectionPoint>,
@@ -271,18 +330,63 @@ class DubProjectViewModel(
         }
     }
 
-    fun loadSegmentWaveform(segment: DialogueSegmentEntity, forceRefresh: Boolean = false) {
-        if (!forceRefresh && _segmentWaveforms.value.containsKey(segment.id)) return
+    fun toggleAdrRecording(segmentId: Long) {
         viewModelScope.launch {
-            val current = project.value ?: container.projectRepository.getProject(projectId) ?: return@launch
-            val data = container.metadataInspector.extractSegmentWaveform(
-                dubbedAudioPath = current.dubbedAudioPath,
-                colabVideoPath = current.colabResultVideoPath,
-                originalVideoUriString = current.videoUri,
-                startMs = segment.startMs,
-                endMs = segment.endMs
+            val active = _recordingAdrSegmentId.value
+            if (active == segmentId) {
+                val saved = container.micGuideRecorder.stopRecordingAndSave()
+                _recordingAdrSegmentId.value = null
+                if (saved != null) {
+                    _adrGuideFiles.value = _adrGuideFiles.value + (segmentId to saved.absolutePath)
+                }
+            } else {
+                if (active != null) {
+                    val prevSaved = container.micGuideRecorder.stopRecordingAndSave()
+                    if (prevSaved != null) {
+                        _adrGuideFiles.value = _adrGuideFiles.value + (active to prevSaved.absolutePath)
+                    }
+                }
+                val result = container.micGuideRecorder.startRecording(projectId, segmentId)
+                if (result.isSuccess) {
+                    _recordingAdrSegmentId.value = segmentId
+                } else {
+                    _recordingAdrSegmentId.value = null
+                    _pipelineState.value = PipelineUiState.Error(
+                        message = result.exceptionOrNull()?.localizedMessage
+                            ?: "Could not start microphone recording."
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteAdrGuide(segmentId: Long) {
+        viewModelScope.launch {
+            if (_recordingAdrSegmentId.value == segmentId) {
+                container.micGuideRecorder.stopRecordingAndSave()
+                _recordingAdrSegmentId.value = null
+            }
+            container.micGuideRecorder.deleteAdrTake(projectId, segmentId)
+            _adrGuideFiles.value = _adrGuideFiles.value - segmentId
+        }
+    }
+
+    fun extractActorReferenceSample(preferredStartMs: Long = 0L, preferredEndMs: Long = 0L) {
+        viewModelScope.launch {
+            val current = container.projectRepository.getProject(projectId) ?: return@launch
+            _pipelineState.value = PipelineUiState.Working("Auto-extracting cleanest actor voice sample...", 30)
+            val file = container.metadataInspector.extractActorReferenceSampleWav(
+                projectId = projectId,
+                videoUriString = current.videoUri,
+                preferredStartMs = preferredStartMs,
+                preferredEndMs = preferredEndMs
             )
-            _segmentWaveforms.value = _segmentWaveforms.value + (segment.id to data)
+            if (file != null) {
+                _actorSamplePath.value = file.absolutePath
+                _pipelineState.value = PipelineUiState.Idle
+            } else {
+                _pipelineState.value = PipelineUiState.Error("Could not extract a clean vocal sample from this video.")
+            }
         }
     }
 
@@ -463,6 +567,7 @@ class DubProjectViewModel(
         viewModelScope.launch {
             val current = container.projectRepository.getProject(projectId) ?: return@launch
             container.projectRepository.updateProject(current.copy(engineMode = mode.name))
+            container.settingsRepository.updateDefaultEngineMode(mode.name)
         }
     }
 
@@ -536,13 +641,18 @@ class DubProjectViewModel(
                 _pipelineState.value = PipelineUiState.Error(
                     message = msg,
                     debugToken = appCheckErr?.debugToken,
-                    firebaseProjectId = appCheckErr?.firebaseProjectId
+                    firebaseProjectId = appCheckErr?.firebaseProjectId,
+                    quotaInfo = parseQuotaLimitError(msg)
                 )
             }
         }
     }
 
-    fun synthesizeDubTrack(mode: DubEngineMode, onReady: () -> Unit) {
+    fun synthesizeDubTrack(
+        mode: DubEngineMode,
+        useOfflineFallback: Boolean = false,
+        onReady: () -> Unit
+    ) {
         viewModelScope.launch {
             val current = container.projectRepository.getProject(projectId) ?: return@launch
             val currentSegments = container.projectRepository.getSegments(projectId)
@@ -570,12 +680,25 @@ class DubProjectViewModel(
                     val studioSettings = container.settingsRepository.settings.first()
                     if (studioSettings.colabServerUrl.isBlank()) {
                         _pipelineState.value = PipelineUiState.Error(
-                            "Link your Free Colab GPU URL in Colab Bridge first, or switch to Built-in Gemini + DSP mode."
+                            "Link your GPU worker URL (Colab / Kaggle / HF / PC) in Option 2 Bridge first, or switch to Option 1."
                         )
                         return@launch
                     }
                     val localFile = File(current.videoUri)
                     require(localFile.exists()) { "Source video file is missing from app storage." }
+
+                    var refFile = _actorSamplePath.value?.let { File(it) }?.takeIf { it.exists() }
+                    if (refFile == null) {
+                        _pipelineState.value = PipelineUiState.Working("Auto-extracting clean actor voice sample...", 6)
+                        refFile = container.metadataInspector.extractActorReferenceSampleWav(
+                            projectId = projectId,
+                            videoUriString = current.videoUri
+                        )
+                        if (refFile != null) _actorSamplePath.value = refFile.absolutePath
+                    }
+
+                    val adrMap = container.micGuideRecorder.getExistingAdrMap(projectId, currentSegments.map { it.id })
+                    _adrGuideFiles.value = adrMap
 
                     val resultVideo = container.colabWorkerClient.runColabDubbingJob(
                         baseUrl = studioSettings.colabServerUrl,
@@ -586,6 +709,9 @@ class DubProjectViewModel(
                         preserveBgm = studioSettings.preserveOriginalBgm,
                         segments = currentSegments,
                         neuralTuning = _neuralTuning.value,
+                        audioFxRack = _audioFxRack.value,
+                        referenceSampleWav = refFile,
+                        adrGuideFiles = adrMap,
                         onProgress = { stage, pct ->
                             _pipelineState.value = PipelineUiState.Working(stage, pct)
                         }
@@ -600,20 +726,36 @@ class DubProjectViewModel(
                         )
                     )
                 } else {
-                    _pipelineState.value = PipelineUiState.Working("Synthesizing Gemini Neural Studio Voice...", 20)
+                    val label = if (useOfflineFallback) {
+                        "Synthesizing offline system voice (0 quota)..."
+                    } else {
+                        "Batching Gemini Neural Studio Voice..."
+                    }
+                    _pipelineState.value = PipelineUiState.Working(label, 20)
+                    val adrMap = container.micGuideRecorder.getExistingAdrMap(projectId, currentSegments.map { it.id })
+                    _adrGuideFiles.value = adrMap
+
                     val wavFile = container.onDeviceSynthesizer.synthesizeDubbedAudioTrack(
                         projectId = projectId,
                         totalDurationMs = current.durationMs,
                         segments = currentSegments,
                         targetLanguage = language,
                         speakerBasePitchHz = current.detectedPitchHz,
+                        speakerVoiceSummary = current.voiceProfileSummary,
                         modulation = modulation,
                         preferredVoice = _selectedVoicePersona.value,
                         neuralTuning = _neuralTuning.value,
+                        adrGuideFiles = adrMap,
+                        useOfflineTtsFallback = useOfflineFallback,
+                        fxRack = _audioFxRack.value,
                         onSegmentProgress = { done, total ->
                             val pct = 20 + ((done.toFloat() / total.coerceAtLeast(1)) * 75).toInt()
                             _pipelineState.value = PipelineUiState.Working(
-                                "Generating Gemini Neural Voice cue $done/$total...",
+                                if (useOfflineFallback) {
+                                    "Offline TTS cue $done/$total..."
+                                } else {
+                                    "Studio voice ready: $done/$total cues..."
+                                },
                                 pct
                             )
                         }
@@ -645,7 +787,8 @@ class DubProjectViewModel(
                 _pipelineState.value = PipelineUiState.Error(
                     message = msg,
                     debugToken = appCheckErr?.debugToken,
-                    firebaseProjectId = appCheckErr?.firebaseProjectId
+                    firebaseProjectId = appCheckErr?.firebaseProjectId,
+                    quotaInfo = parseQuotaLimitError(msg)
                 )
             }
         }
@@ -700,6 +843,7 @@ class DubProjectViewModel(
     }
 
     override fun onCleared() {
+        container.micGuideRecorder.release()
         playerControllerInstance?.release()
         playerControllerInstance = null
         super.onCleared()

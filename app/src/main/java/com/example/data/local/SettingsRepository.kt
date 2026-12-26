@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AudioFxRackSettings
 import com.example.domain.model.NeuralEngineTuning
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -16,15 +17,18 @@ private val Context.studioDataStore by preferencesDataStore(name = "voxdub_setti
 data class StudioSettings(
     val colabServerUrl: String = "",
     val defaultTargetLanguageCode: String = "en",
+    val defaultEngineMode: String = "ON_DEVICE_GEMINI",
     val enableVisualLipSyncOnColab: Boolean = true,
     val preserveOriginalBgm: Boolean = true,
-    val neuralTuning: NeuralEngineTuning = NeuralEngineTuning()
+    val neuralTuning: NeuralEngineTuning = NeuralEngineTuning(),
+    val audioFxRack: AudioFxRackSettings = AudioFxRackSettings()
 )
 
 class SettingsRepository(private val context: Context) {
     private object Keys {
         val COLAB_SERVER_URL = stringPreferencesKey("colab_server_url")
         val DEFAULT_TARGET_LANG = stringPreferencesKey("default_target_lang")
+        val DEFAULT_ENGINE_MODE = stringPreferencesKey("default_engine_mode")
         val ENABLE_VISUAL_LIP_SYNC = booleanPreferencesKey("enable_visual_lip_sync")
         val PRESERVE_ORIGINAL_BGM = booleanPreferencesKey("preserve_original_bgm")
         val TIMBRE_WARMTH = floatPreferencesKey("neural_timbre_warmth")
@@ -34,12 +38,23 @@ class SettingsRepository(private val context: Context) {
         val FORMANT_PRESERVE = floatPreferencesKey("neural_formant_preserve")
         val CLONE_DIFFUSION_STEPS = intPreferencesKey("neural_clone_diffusion_steps")
         val F0_CONDITIONING = booleanPreferencesKey("neural_f0_conditioning")
+        val FX_ENABLED = booleanPreferencesKey("fx_rack_enabled")
+        val FX_NR_ENABLED = booleanPreferencesKey("fx_nr_enabled")
+        val FX_NR_STRENGTH = floatPreferencesKey("fx_nr_strength")
+        val FX_REVERB_ENABLED = booleanPreferencesKey("fx_reverb_enabled")
+        val FX_REVERB_ROOM = floatPreferencesKey("fx_reverb_room")
+        val FX_REVERB_WET = floatPreferencesKey("fx_reverb_wet")
+        val FX_ECHO_ENABLED = booleanPreferencesKey("fx_echo_enabled")
+        val FX_ECHO_DELAY_MS = intPreferencesKey("fx_echo_delay_ms")
+        val FX_ECHO_FEEDBACK = floatPreferencesKey("fx_echo_feedback")
+        val FX_ECHO_WET = floatPreferencesKey("fx_echo_wet")
     }
 
     val settings: Flow<StudioSettings> = context.studioDataStore.data.map { prefs ->
         StudioSettings(
             colabServerUrl = prefs[Keys.COLAB_SERVER_URL].orEmpty(),
             defaultTargetLanguageCode = prefs[Keys.DEFAULT_TARGET_LANG] ?: "en",
+            defaultEngineMode = prefs[Keys.DEFAULT_ENGINE_MODE] ?: "ON_DEVICE_GEMINI",
             enableVisualLipSyncOnColab = prefs[Keys.ENABLE_VISUAL_LIP_SYNC] ?: true,
             preserveOriginalBgm = prefs[Keys.PRESERVE_ORIGINAL_BGM] ?: true,
             neuralTuning = NeuralEngineTuning(
@@ -50,6 +65,18 @@ class SettingsRepository(private val context: Context) {
                 formantPreserve = prefs[Keys.FORMANT_PRESERVE] ?: 0.85f,
                 cloneDiffusionSteps = prefs[Keys.CLONE_DIFFUSION_STEPS] ?: 32,
                 f0Conditioning = prefs[Keys.F0_CONDITIONING] ?: true
+            ),
+            audioFxRack = AudioFxRackSettings(
+                enabled = prefs[Keys.FX_ENABLED] ?: true,
+                noiseReductionEnabled = prefs[Keys.FX_NR_ENABLED] ?: true,
+                noiseReductionStrength = prefs[Keys.FX_NR_STRENGTH] ?: 0.40f,
+                reverbEnabled = prefs[Keys.FX_REVERB_ENABLED] ?: false,
+                reverbRoomSize = prefs[Keys.FX_REVERB_ROOM] ?: 0.38f,
+                reverbWetMix = prefs[Keys.FX_REVERB_WET] ?: 0.20f,
+                echoEnabled = prefs[Keys.FX_ECHO_ENABLED] ?: false,
+                echoDelayMs = prefs[Keys.FX_ECHO_DELAY_MS] ?: 240,
+                echoFeedback = prefs[Keys.FX_ECHO_FEEDBACK] ?: 0.32f,
+                echoWetMix = prefs[Keys.FX_ECHO_WET] ?: 0.18f
             )
         )
     }
@@ -63,6 +90,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun updateDefaultTargetLanguage(code: String) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_TARGET_LANG] = code
+        }
+    }
+
+    suspend fun updateDefaultEngineMode(modeName: String) {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_ENGINE_MODE] = modeName
         }
     }
 
@@ -82,6 +115,21 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.FORMANT_PRESERVE] = tuning.formantPreserve.coerceIn(0f, 1f)
             prefs[Keys.CLONE_DIFFUSION_STEPS] = tuning.cloneDiffusionSteps.coerceIn(15, 50)
             prefs[Keys.F0_CONDITIONING] = tuning.f0Conditioning
+        }
+    }
+
+    suspend fun updateAudioFxRack(fx: AudioFxRackSettings) {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.FX_ENABLED] = fx.enabled
+            prefs[Keys.FX_NR_ENABLED] = fx.noiseReductionEnabled
+            prefs[Keys.FX_NR_STRENGTH] = fx.noiseReductionStrength.coerceIn(0f, 1f)
+            prefs[Keys.FX_REVERB_ENABLED] = fx.reverbEnabled
+            prefs[Keys.FX_REVERB_ROOM] = fx.reverbRoomSize.coerceIn(0f, 1f)
+            prefs[Keys.FX_REVERB_WET] = fx.reverbWetMix.coerceIn(0f, 0.75f)
+            prefs[Keys.FX_ECHO_ENABLED] = fx.echoEnabled
+            prefs[Keys.FX_ECHO_DELAY_MS] = fx.echoDelayMs.coerceIn(60, 750)
+            prefs[Keys.FX_ECHO_FEEDBACK] = fx.echoFeedback.coerceIn(0f, 0.78f)
+            prefs[Keys.FX_ECHO_WET] = fx.echoWetMix.coerceIn(0f, 0.75f)
         }
     }
 }

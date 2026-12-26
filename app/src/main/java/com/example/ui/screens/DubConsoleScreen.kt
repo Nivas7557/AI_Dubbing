@@ -69,7 +69,9 @@ import com.example.domain.model.ProjectStatus
 import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.formatTimestampMs
 import com.example.ui.components.DialogueCueCard
+import com.example.ui.components.QuotaLimitBannerCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VoicePersonaDropdownPicker
 import com.example.ui.viewmodel.DubProjectViewModel
 import com.example.ui.viewmodel.PipelineUiState
 import kotlinx.coroutines.launch
@@ -90,6 +92,9 @@ fun DubConsoleScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val pipelineState by viewModel.pipelineState.collectAsStateWithLifecycle()
     val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
+    val adrGuideFiles by viewModel.adrGuideFiles.collectAsStateWithLifecycle()
+    val recordingAdrSegmentId by viewModel.recordingAdrSegmentId.collectAsStateWithLifecycle()
+    val actorSamplePath by viewModel.actorSamplePath.collectAsStateWithLifecycle()
 
     val currentProject = project ?: return
     val targetLanguage = DubLanguage.fromCodeOrName(currentProject.targetLanguageCode)
@@ -320,39 +325,62 @@ fun DubConsoleScreen(
 
                         if (selectedMode == DubEngineMode.ON_DEVICE_GEMINI) {
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Studio Voice Cast (Gemini Neural TTS)",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            VoicePersonaDropdownPicker(
+                                selectedVoice = selectedVoicePersona,
+                                onSelectVoice = viewModel::selectVoicePersona,
+                                label = "Studio Voice Cast (Option 1 • Gemini Neural TTS)",
+                                autoLabel = "Auto Match (Gender & Pitch)",
+                                testTagPrefix = "console_voice"
                             )
                             Text(
-                                text = "Built-in matches natural studio actors (${selectedVoicePersona.toneLabel}). For 1:1 exact voice cloning, link Free Colab GPU.",
+                                text = "Tip: Batches up to 6 cues per API call (5–10× less quota). Or tap 'Mic ADR' on any cue below for 0-quota human acting!",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                        } else {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                StudioVoicePersona.entries.forEach { persona ->
-                                    FilterChip(
-                                        selected = selectedVoicePersona == persona,
-                                        onClick = { viewModel.selectVoicePersona(persona) },
-                                        label = {
-                                            Text(
-                                                if (persona == StudioVoicePersona.AUTO) {
-                                                    "Auto Match"
-                                                } else {
-                                                    "${persona.displayName} • ${persona.toneLabel}"
-                                                }
-                                            )
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = if (actorSamplePath != null) {
+                                            "Actor Voice Reference Sample Ready (8s WAV)"
+                                        } else {
+                                            "Step 2: Auto-Extract Actor Voice Sample"
                                         },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        ),
-                                        modifier = Modifier.testTag("voice_persona_${persona.name}")
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.secondary
                                     )
+                                    Text(
+                                        text = "IndicF5 + Seed-VC clones the original actor 1:1 from this clean vocal print (no robotic Edge-TTS). Optionally record 'Mic ADR' on cues below to transfer your exact Navarasa emotion!",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilledTonalButton(
+                                            onClick = { viewModel.extractActorReferenceSample() },
+                                            enabled = pipelineState !is PipelineUiState.Working,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("extract_actor_sample_button")
+                                        ) {
+                                            Text(if (actorSamplePath != null) "Re-Extract Sample" else "Extract Voice Sample")
+                                        }
+                                        OutlinedButton(
+                                            onClick = onOpenColabBridge,
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Text("GPU Bridge")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -405,6 +433,24 @@ fun DubConsoleScreen(
                 } else if (pipelineState is PipelineUiState.Error) {
                     val err = pipelineState as PipelineUiState.Error
                     item {
+                        if (err.quotaInfo != null) {
+                            QuotaLimitBannerCard(
+                                quotaInfo = err.quotaInfo,
+                                onRetryOfflineTts = {
+                                    viewModel.synthesizeDubTrack(
+                                        mode = DubEngineMode.ON_DEVICE_GEMINI,
+                                        useOfflineFallback = true,
+                                        onReady = onOpenPlayerLab
+                                    )
+                                },
+                                onSwitchToGpuMode = {
+                                    viewModel.updateEngineMode(DubEngineMode.COLAB_GPU_PRO)
+                                    viewModel.dismissPipelineError()
+                                    onOpenColabBridge()
+                                },
+                                onDismiss = { viewModel.dismissPipelineError() }
+                            )
+                        } else {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
                             shape = MaterialTheme.shapes.medium
@@ -470,6 +516,7 @@ fun DubConsoleScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -485,6 +532,10 @@ fun DubConsoleScreen(
                         DialogueCueCard(
                             segment = segment,
                             isActiveNow = false,
+                            hasAdrGuide = adrGuideFiles.containsKey(segment.id),
+                            isRecordingAdr = recordingAdrSegmentId == segment.id,
+                            onToggleAdrRecord = { viewModel.toggleAdrRecording(segment.id) },
+                            onDeleteAdrGuide = { viewModel.deleteAdrGuide(segment.id) },
                             onEditSegment = { updated -> viewModel.updateSegment(updated) }
                         )
                     }
