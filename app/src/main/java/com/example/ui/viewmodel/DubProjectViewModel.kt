@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.ai.AppCheckSetupException
+import com.example.ai.rotateLocalDebugSecret
 import com.example.data.local.DialogueSegmentEntity
 import com.example.data.local.DubProjectEntity
 import com.example.data.local.StudioSettings
@@ -794,6 +795,94 @@ class DubProjectViewModel(
                     debugToken = appCheckErr?.debugToken,
                     firebaseProjectId = appCheckErr?.firebaseProjectId,
                     quotaInfo = parseQuotaLimitError(msg)
+                )
+            }
+        }
+    }
+
+    // Generates a fresh debug App Check token to escape Firebase's 'Too many attempts.' throttle.
+    fun resetAppCheckDebugToken(onRotated: (String) -> Unit) {
+        val newToken = rotateLocalDebugSecret(container.appContext)
+        if (!newToken.isNullOrBlank()) {
+            val currentErr = _pipelineState.value as? PipelineUiState.Error
+            _pipelineState.value = PipelineUiState.Error(
+                message = "New Debug Token generated for project '${currentErr?.firebaseProjectId ?: "ai-dubbing-a94f7"}'. " +
+                    "Copy it, add it under Firebase Console -> App Check -> Apps -> shree.audio.aidubbing -> Manage debug tokens, then restart the app once.",
+                debugToken = newToken,
+                firebaseProjectId = currentErr?.firebaseProjectId ?: "ai-dubbing-a94f7"
+            )
+            onRotated(newToken)
+        }
+    }
+
+    // Builds frame-aligned starter cues from extracted audio VAD bursts with zero Gemini / App Check calls.
+    fun buildOfflineAcousticCues(targetLanguage: DubLanguage) {
+        viewModelScope.launch {
+            val current = container.projectRepository.getProject(projectId) ?: return@launch
+            _pipelineState.value = PipelineUiState.Working("Scanning extracted audio for speech bursts (0 quota)...", 35)
+            try {
+                val videoFile = File(current.videoUri)
+                val videoUri = if (videoFile.exists()) Uri.fromFile(videoFile) else Uri.parse(current.videoUri)
+                val payload = container.metadataInspector.prepareAudioFirstPayloadForGemini(videoUri)
+                val windows = payload.speechWindows
+                val createdSegments = if (windows.isNotEmpty()) {
+                    windows.mapIndexed { idx, w ->
+                        DialogueSegmentEntity(
+                            projectId = projectId,
+                            orderIndex = idx,
+                            startMs = w.startMs,
+                            endMs = w.endMs.coerceAtLeast(w.startMs + 600L).coerceAtMost(current.durationMs),
+                            speakerId = if (w.avgPitchHz > 175f) "Speaker 1 (Female)" else "Speaker 1 (Male)",
+                            originalText = "Speech burst #${idx + 1} (${String.format(java.util.Locale.US, "%.1fs", (w.endMs - w.startMs) / 1000.0)})",
+                            dubbedText = "",
+                            syllableCount = 6,
+                            emotion = when (w.tempoHint) {
+                                "intense_loud" -> EmotionTag.INTENSE.name
+                                "soft_slow" -> EmotionTag.SERENE.name
+                                "fast_urgent" -> EmotionTag.COMMANDING.name
+                                else -> EmotionTag.NEUTRAL.name
+                            },
+                            pitchScale = (w.avgPitchHz / current.detectedPitchHz.coerceAtLeast(90f)).coerceIn(0.82f, 1.22f),
+                            speakingRate = if (w.tempoHint == "fast_urgent") 1.12f else 1.0f,
+                            pauseBeforeMs = if (idx == 0) 0 else (w.startMs - windows[idx - 1].endMs).toInt().coerceAtLeast(0),
+                            energyLevel = w.peakRms.coerceIn(0.35f, 1.0f)
+                        )
+                    }
+                } else {
+                    listOf(
+                        DialogueSegmentEntity(
+                            projectId = projectId,
+                            orderIndex = 0,
+                            startMs = 0L,
+                            endMs = current.durationMs.coerceAtMost(4000L),
+                            speakerId = "Speaker 1",
+                            originalText = "Full clip cue 1",
+                            dubbedText = "",
+                            syllableCount = 6,
+                            emotion = EmotionTag.NEUTRAL.name,
+                            pitchScale = 1.0f,
+                            speakingRate = 1.0f,
+                            pauseBeforeMs = 0,
+                            energyLevel = 0.75f
+                        )
+                    )
+                }
+                container.projectRepository.replaceSegments(projectId, createdSegments)
+                container.projectRepository.updateProject(
+                    current.copy(
+                        targetLanguageCode = targetLanguage.isoCode,
+                        status = ProjectStatus.SCRIPT_READY.name,
+                        errorMessage = null
+                    )
+                )
+                _pipelineState.value = PipelineUiState.Idle
+                _studioNotice.value = "Created ${createdSegments.size} offline timing cues from audio! Tap Edit or Mic ADR to add lines."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Offline acoustic cue extraction failed", e)
+                _pipelineState.value = PipelineUiState.Error(
+                    e.localizedMessage ?: "Failed to extract offline speech cues."
                 )
             }
         }

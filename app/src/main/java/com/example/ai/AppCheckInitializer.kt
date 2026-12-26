@@ -91,6 +91,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     }
 }
 
+private var lastRateLimitAtMs: Long = 0L
+private const val RATE_LIMIT_COOLDOWN_MS = 45_000L
+
 // Pre-flight guard verifying App Check returns a valid token before invoking Firebase AI Logic.
 suspend fun verifyAppCheckBeforeAiCall(context: Context) {
     val appContext = context.applicationContext
@@ -102,37 +105,59 @@ suspend fun verifyAppCheckBeforeAiCall(context: Context) {
         "Firebase is not configured in this APK build (missing app/google-services.json)."
     )
 
-    val appCheck = FirebaseAppCheck.getInstance(app)
-    val initialResult = fetchTokenOnce(appCheck, forceRefresh = false)
-    if (initialResult.isSuccess) return
+    val projectId = app.options.projectId ?: "ai-dubbing-a94f7"
+    val localSecret = if (BuildConfig.DEBUG) readLocalDebugSecret(appContext, app) else null
 
-    val initialError = initialResult.exceptionOrNull()
-    Log.w(TAG, "Primary App Check provider failed: ${initialError?.message}", initialError)
+    // Avoid hammering Firebase's debug token endpoint while a rate-limit window is active.
+    val elapsedSinceLimit = System.currentTimeMillis() - lastRateLimitAtMs
+    if (BuildConfig.DEBUG && lastRateLimitAtMs > 0L && elapsedSinceLimit < RATE_LIMIT_COOLDOWN_MS) {
+        val waitSec = ((RATE_LIMIT_COOLDOWN_MS - elapsedSinceLimit) / 1000L).coerceAtLeast(1L)
+        throw AppCheckSetupException(
+            message = "Firebase App Check is cooling down after 'Too many attempts.' (wait ~${waitSec}s). " +
+                "Verify this token is added under project '$projectId' -> App Check -> Apps -> ${appContext.packageName} -> Manage debug tokens, " +
+                "or tap 'Reset Token' to generate a fresh UUID.",
+            debugToken = localSecret,
+            firebaseProjectId = projectId
+        )
+    }
+
+    val appCheck = FirebaseAppCheck.getInstance(app)
+    // Only ONE token request per attempt (never forceRefresh twice back-to-back!).
+    val result = fetchTokenOnce(appCheck, forceRefresh = false)
+    if (result.isSuccess) {
+        lastRateLimitAtMs = 0L
+        return
+    }
+
+    val error = result.exceptionOrNull()
+    val rawReason = error?.localizedMessage ?: "Debug token not allowlisted"
+    val isRateLimited = rawReason.contains("too many attempts", ignoreCase = true)
+    if (isRateLimited) {
+        lastRateLimitAtMs = System.currentTimeMillis()
+    }
+    Log.w(TAG, "App Check token request failed (project=$projectId, rateLimited=$isRateLimited): $rawReason", error)
 
     if (BuildConfig.DEBUG) {
-        appCheck.installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
-        val debugResult = fetchTokenOnce(appCheck, forceRefresh = true)
-        if (debugResult.isSuccess) return
-
-        val debugError = debugResult.exceptionOrNull()
-        val localSecret = readLocalDebugSecret(appContext, app)
-        val projectId = app.options.projectId ?: "ai-dubbing-a94f7"
-        val primaryReason = initialError?.localizedMessage ?: "reCAPTCHA verification failed"
-        val debugReason = debugError?.localizedMessage ?: "Debug token not allowlisted"
-
+        val latestSecret = readLocalDebugSecret(appContext, app)
+        val guidance = if (isRateLimited) {
+            "Firebase App Check rate-limited this token ('Too many attempts.') on project '$projectId'. " +
+                "Wait ~15 min or tap 'Reset Token' below and register the new token under " +
+                "Firebase Console ($projectId) -> App Check -> Apps -> ${appContext.packageName} -> Manage debug tokens."
+        } else {
+            "App Check blocked this debug build on project '$projectId' ($rawReason). " +
+                "Copy the Debug Token below and add it in Firebase Console ($projectId) -> App Check -> Apps -> ${appContext.packageName} -> Manage debug tokens."
+        }
         throw AppCheckSetupException(
-            message = "App Check blocked this sideloaded build ($primaryReason; $debugReason). " +
-                "Copy the Debug Token below and add it in Firebase Console -> App Check -> Apps -> ${appContext.packageName} -> Manage debug tokens.",
-            debugToken = localSecret,
+            message = guidance,
+            debugToken = latestSecret,
             firebaseProjectId = projectId,
-            cause = debugError ?: initialError
+            cause = error
         )
     } else {
-        val reason = initialError?.localizedMessage ?: "App Check token is invalid."
         throw AppCheckSetupException(
-            message = "App Check verification failed: $reason",
-            firebaseProjectId = app.options.projectId,
-            cause = initialError
+            message = "App Check verification failed on project '$projectId': $rawReason",
+            firebaseProjectId = projectId,
+            cause = error
         )
     }
 }
@@ -154,6 +179,30 @@ private suspend fun fetchTokenOnce(
             )
         }
     }
+}
+
+// Generates and synchronously stores a fresh UUID debug secret to escape a rate-limited token.
+fun rotateLocalDebugSecret(context: Context): String? {
+    return runCatching {
+        val appContext = context.applicationContext
+        val app = if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
+        } else {
+            FirebaseApp.getInstance()
+        } ?: return null
+
+        val newToken = java.util.UUID.randomUUID().toString()
+        val prefs = appContext.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX${app.persistenceKey}",
+            Context.MODE_PRIVATE
+        )
+        prefs.edit()
+            .putString(DEBUG_SECRET_KEY, newToken)
+            .commit()
+        lastRateLimitAtMs = 0L
+        Log.i(TAG, "Rotated App Check debug secret for project=${app.options.projectId}")
+        newToken
+    }.getOrNull()
 }
 
 // Reads the persisted local debug secret from Firebase's internal SharedPreferences.

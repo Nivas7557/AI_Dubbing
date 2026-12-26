@@ -447,15 +447,35 @@ fun DubConsoleScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.padding(12.dp)
                                 ) {
-                                    Text(
-                                        text = if (actorSamplePath != null) {
-                                            "Actor Voice Reference Sample Ready (8s WAV)"
-                                        } else {
-                                            "Step 2: Auto-Extract Actor Voice Sample"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (actorSamplePath != null) {
+                                                "Actor Voice Reference Sample Ready (8s WAV)"
+                                            } else {
+                                                "Step 2: Auto-Extract Actor Voice Sample"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (settings.colabServerUrl.isNotBlank()) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                shape = RoundedCornerShape(50)
+                                            ) {
+                                                Text(
+                                                    text = "GPU Linked",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = "IndicF5 + Seed-VC clones the original actor 1:1 from this clean vocal print (no robotic Edge-TTS). Optionally record 'Mic ADR' on cues below to transfer your exact Navarasa emotion!",
                                         style = MaterialTheme.typography.labelSmall,
@@ -476,7 +496,7 @@ fun DubConsoleScreen(
                                             onClick = onOpenColabBridge,
                                             modifier = Modifier.height(48.dp)
                                         ) {
-                                            Text("GPU Bridge")
+                                            Text(if (settings.colabServerUrl.isNotBlank()) "GPU Ready" else "GPU Bridge")
                                         }
                                     }
                                 }
@@ -485,26 +505,44 @@ fun DubConsoleScreen(
                     }
                 }
 
-                // Step 1 CTA: Gemini Lip-Timed Script & Emotion Extraction
+                // Step 1 CTA: Gemini Lip-Timed Script & Emotion Extraction (+ zero-quota offline cue option)
                 item {
-                    Button(
-                        onClick = { viewModel.analyzeWithGemini(targetLanguage) },
-                        enabled = pipelineState !is PipelineUiState.Working,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("analyze_dub_button")
-                    ) {
-                        Icon(StudioIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (segments.isEmpty()) {
-                                "Analyze Emotions & Lip-Timed Script (Gemini)"
-                            } else {
-                                "Re-Analyze with Gemini (${targetLanguage.displayName})"
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { viewModel.analyzeWithGemini(targetLanguage) },
+                            enabled = pipelineState !is PipelineUiState.Working,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("analyze_dub_button")
+                        ) {
+                            Icon(StudioIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                if (segments.isEmpty()) {
+                                    "Analyze Emotions & Lip-Timed Script (Gemini)"
+                                } else {
+                                    "Re-Analyze with Gemini (${targetLanguage.displayName})"
+                                }
+                            )
+                        }
+
+                        if (segments.isEmpty() || settings.preferBuiltInMinorEngine) {
+                            OutlinedButton(
+                                onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
+                                enabled = pipelineState !is PipelineUiState.Working,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("build_offline_cues_button")
+                            ) {
+                                Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Auto-Detect Timing Cues Offline (0 Quota • No App Check)")
                             }
-                        )
+                        }
                     }
                 }
 
@@ -574,6 +612,13 @@ fun DubConsoleScreen(
                                 }
 
                                 if (!err.debugToken.isNullOrBlank()) {
+                                    if (!err.firebaseProjectId.isNullOrBlank()) {
+                                        Text(
+                                            text = "Active APK Firebase Project: ${err.firebaseProjectId}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
+                                        )
+                                    }
                                     Surface(
                                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
                                         shape = RoundedCornerShape(10.dp),
@@ -598,7 +643,7 @@ fun DubConsoleScreen(
                                                     ClipData.newPlainText("Firebase Debug Token", err.debugToken)
                                                 )
                                                 scope.launch {
-                                                    snackbarHostState.showSnackbar("Debug Token copied! Register in Firebase Console -> App Check.")
+                                                    snackbarHostState.showSnackbar("Debug Token copied! Register in ${err.firebaseProjectId ?: "Firebase"} -> App Check.")
                                                 }
                                             },
                                             modifier = Modifier
@@ -608,6 +653,27 @@ fun DubConsoleScreen(
                                             Icon(StudioIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("Copy Token")
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewModel.resetAppCheckDebugToken { newToken ->
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                    clipboard.setPrimaryClip(
+                                                        ClipData.newPlainText("Firebase Debug Token", newToken)
+                                                    )
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar("New token generated & copied! Add it to App Check & restart app.")
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("reset_appcheck_token_button")
+                                        ) {
+                                            Icon(StudioIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Reset Token")
                                         }
 
                                         if (segments.isNotEmpty()) {
@@ -626,6 +692,17 @@ fun DubConsoleScreen(
                                                 Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text("Dub Offline")
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("appcheck_offline_cues_button")
+                                            ) {
+                                                Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Offline Cues")
                                             }
                                         }
 

@@ -368,7 +368,27 @@ fun PlayerLabScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
-                                            FilledTonalButton(onClick = { viewModel.dismissPipelineError() }) {
+                                            if (!pState.debugToken.isNullOrBlank()) {
+                                                Button(
+                                                    onClick = {
+                                                        viewModel.synthesizeDubTrack(
+                                                            mode = DubEngineMode.ON_DEVICE_GEMINI,
+                                                            useOfflineFallback = true,
+                                                            onReady = {}
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .testTag("player_bake_offline_button")
+                                                ) {
+                                                    Text("Bake Offline")
+                                                }
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { viewModel.dismissPipelineError() },
+                                                modifier = Modifier.height(48.dp)
+                                            ) {
                                                 Text("Dismiss")
                                             }
                                         }
