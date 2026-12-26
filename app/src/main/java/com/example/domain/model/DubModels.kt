@@ -49,10 +49,14 @@ enum class StudioVoicePersona(
     companion object {
         fun fromRaw(raw: String): StudioVoicePersona? {
             val clean = raw.trim()
+            val baseName = clean.substringBefore(" (").trim()
             return entries.firstOrNull {
                 it != AUTO && (it.name.equals(clean, ignoreCase = true) ||
                     it.apiVoiceName.equals(clean, ignoreCase = true) ||
-                    it.displayName.equals(clean, ignoreCase = true))
+                    it.displayName.equals(clean, ignoreCase = true) ||
+                    it.name.equals(baseName, ignoreCase = true) ||
+                    it.apiVoiceName.equals(baseName, ignoreCase = true) ||
+                    it.displayName.equals(baseName, ignoreCase = true))
             }
         }
 
@@ -540,7 +544,7 @@ enum class NeuralTuningPreset(
             prosodyStrength = 0.80f,
             formantPreserve = 0.85f,
             cloneDiffusionSteps = 32,
-            f0Conditioning = true
+            f0Conditioning = false
         )
     ),
     WARM_BARITONE(
@@ -552,7 +556,7 @@ enum class NeuralTuningPreset(
             prosodyStrength = 0.75f,
             formantPreserve = 0.90f,
             cloneDiffusionSteps = 35,
-            f0Conditioning = true
+            f0Conditioning = false
         )
     ),
     CRISP_NARRATOR(
@@ -564,7 +568,7 @@ enum class NeuralTuningPreset(
             prosodyStrength = 0.65f,
             formantPreserve = 0.88f,
             cloneDiffusionSteps = 30,
-            f0Conditioning = true
+            f0Conditioning = false
         )
     ),
     INTIMATE_WHISPER(
@@ -576,7 +580,7 @@ enum class NeuralTuningPreset(
             prosodyStrength = 1.05f,
             formantPreserve = 0.85f,
             cloneDiffusionSteps = 36,
-            f0Conditioning = true
+            f0Conditioning = false
         )
     ),
     DRAMATIC_ACTION(
@@ -588,7 +592,7 @@ enum class NeuralTuningPreset(
             prosodyStrength = 1.25f,
             formantPreserve = 0.80f,
             cloneDiffusionSteps = 36,
-            f0Conditioning = true
+            f0Conditioning = false
         )
     )
 }

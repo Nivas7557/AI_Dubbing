@@ -503,7 +503,7 @@ private fun EditSegmentDialog(
                     val updatedSpeakerId = if (selectedPersona == StudioVoicePersona.AUTO) {
                         if (StudioVoicePersona.fromRaw(segment.speakerId) != null) "Speaker 1" else segment.speakerId
                     } else {
-                        selectedPersona.apiVoiceName
+                        "${selectedPersona.apiVoiceName} (${selectedPersona.gender.label})"
                     }
                     val updatedCurve = if (segment.inflectionCurveJson.isNotBlank()) {
                         encodeWordInflections(

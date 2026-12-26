@@ -89,7 +89,7 @@ class SettingsRepository(private val context: Context) {
                 prosodyStrength = prefs[Keys.PROSODY_STRENGTH] ?: 0.80f,
                 formantPreserve = prefs[Keys.FORMANT_PRESERVE] ?: 0.85f,
                 cloneDiffusionSteps = prefs[Keys.CLONE_DIFFUSION_STEPS] ?: 32,
-                f0Conditioning = prefs[Keys.F0_CONDITIONING] ?: true
+                f0Conditioning = prefs[Keys.F0_CONDITIONING] ?: false
             ),
             audioFxRack = AudioFxRackSettings(
                 enabled = prefs[Keys.FX_ENABLED] ?: true,

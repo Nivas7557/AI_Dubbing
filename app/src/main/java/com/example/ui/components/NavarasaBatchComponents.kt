@@ -629,7 +629,13 @@ fun BatchStudioMasterCard(
             ) {
                 Icon(StudioIcons.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Apply ${selectedGlobalVoice.displayName} to All Cues")
+                Text(
+                    if (selectedGlobalVoice == StudioVoicePersona.AUTO) {
+                        "Apply Auto Match to All Cues"
+                    } else {
+                        "Apply ${selectedGlobalVoice.displayName} (${selectedGlobalVoice.gender.label}) to All Cues"
+                    }
+                )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

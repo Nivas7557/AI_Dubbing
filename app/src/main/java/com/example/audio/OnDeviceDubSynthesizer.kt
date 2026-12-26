@@ -137,7 +137,7 @@ class OnDeviceDubSynthesizer(
             totalDurationMs = totalDurationMs,
             sampleRate = OUTPUT_SAMPLE_RATE,
             lipOffsetMs = modulation.lipOffsetMs,
-            breathGapMs = 40
+            breathGapMs = 18
         )
         val slotByIndex = frameSlots.associateBy { it.index }
 
@@ -297,7 +297,7 @@ class OnDeviceDubSynthesizer(
 
         // Mix and align every synthesized cue to its exact video frame boundary with zero word chopping!
         val breathGapSamples = TimelineFrameMapper.frameToSampleIndex(
-            frameIndex = maxOf(1L, ((0.040) * fps).toLong()),
+            frameIndex = maxOf(1L, ((0.018) * fps).toLong()),
             fps = fps,
             sampleRate = OUTPUT_SAMPLE_RATE
         )
@@ -344,9 +344,9 @@ class OnDeviceDubSynthesizer(
                     .coerceIn(placementStartSample + 1, totalSamples)
                 val maxAllowedSamples = (windowEndSample - placementStartSample).coerceAtLeast(1200)
 
-                // Align cleanly into the frame slot using gentle WSOLA (up to 1.38x max, NEVER hard-truncating words).
-                val (fitted, fittedBounds) = if (warped.size > (maxAllowedSamples * 1.05).toInt()) {
-                    val minStretchedSamples = (warped.size / 1.38).toInt().coerceAtLeast(1200)
+                // Align cleanly into the frame slot using gentle WSOLA (up to 1.30x max, keeping natural flow without chopping words).
+                val (fitted, fittedBounds) = if (warped.size > (maxAllowedSamples * 1.06).toInt()) {
+                    val minStretchedSamples = (warped.size / 1.30).toInt().coerceAtLeast(1200)
                     val targetLen = maxOf(maxAllowedSamples, minStretchedSamples)
                         .coerceAtMost((totalSamples - placementStartSample).coerceAtLeast(1200))
                     val compressed = wsolaTimeCompress(warped, targetLen)
@@ -729,12 +729,13 @@ class OnDeviceDubSynthesizer(
         }
     }
 
-    private fun trimSilence(samples: FloatArray, threshold: Float = 0.008f): FloatArray {
+    private fun trimSilence(samples: FloatArray, threshold: Float = 0.0045f): FloatArray {
         var start = 0
         while (start < samples.size && abs(samples[start]) < threshold) start++
         var end = samples.lastIndex
         while (end > start && abs(samples[end]) < threshold) end--
-        val pad = (OUTPUT_SAMPLE_RATE * 0.035f).toInt()
+        // Keep generous 65 ms soft breath margins so consecutive cues flow without clipped tails.
+        val pad = (OUTPUT_SAMPLE_RATE * 0.065f).toInt()
         val safeStart = (start - pad).coerceAtLeast(0)
         val safeEnd = (end + pad).coerceAtMost(samples.lastIndex)
         if (safeStart >= safeEnd) return samples
@@ -1022,9 +1023,10 @@ class OnDeviceDubSynthesizer(
             out[i] = smoothState
         }
 
-        val fadeSamples = minOf((OUTPUT_SAMPLE_RATE * 0.014f).toInt(), out.size / 4)
+        // Smooth 28ms raised-cosine (Hann) fade-in/out prevents abrupt dead cuts between cues.
+        val fadeSamples = minOf((OUTPUT_SAMPLE_RATE * 0.028f).toInt(), out.size / 4)
         for (i in 0 until fadeSamples) {
-            val factor = sin((i.toDouble() / fadeSamples) * (PI / 2.0)).toFloat()
+            val factor = (0.5 * (1.0 - cos(PI * i / fadeSamples))).toFloat()
             out[i] *= factor
             out[out.lastIndex - i] *= factor
         }

@@ -4,6 +4,7 @@
 package com.example.audio
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -118,6 +119,58 @@ class VideoMetadataInspector(private val context: Context) {
     suspend fun prepareMediaPayloadForGemini(uri: Uri): Pair<ByteArray, String> {
         val payload = prepareAudioFirstPayloadForGemini(uri)
         return payload.mediaBytes to payload.mimeType
+    }
+
+    /**
+     * Extracts up to [maxFrames] tiny JPEG video keyframes (~320px, ~10-20KB each) so Gemini
+     * can visually verify speaker gender, age, smiling/conversational warmth, and facial expressions.
+     */
+    suspend fun extractPreviewKeyframes(
+        uri: Uri,
+        durationMs: Long,
+        maxFrames: Int = 3
+    ): List<ByteArray> = withContext(Dispatchers.IO) {
+        if (maxFrames <= 0 || durationMs <= 0L) return@withContext emptyList()
+        val retriever = MediaMetadataRetriever()
+        val frames = mutableListOf<ByteArray>()
+        try {
+            retriever.setDataSource(context, uri)
+            val fractions = when (maxFrames) {
+                1 -> listOf(0.5)
+                2 -> listOf(0.25, 0.72)
+                else -> listOf(0.18, 0.50, 0.80)
+            }
+            for (frac in fractions) {
+                val timeUs = (durationMs * frac * 1000.0).toLong().coerceAtLeast(0L)
+                val raw = runCatching {
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }.getOrNull() ?: continue
+                val maxSide = 320
+                val scale = (maxSide.toFloat() / maxOf(raw.width, raw.height).coerceAtLeast(1)).coerceAtMost(1f)
+                val bmp = if (scale < 0.99f) {
+                    Bitmap.createScaledBitmap(
+                        raw,
+                        (raw.width * scale).roundToInt().coerceAtLeast(1),
+                        (raw.height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    ).also { if (it != raw) raw.recycle() }
+                } else {
+                    raw
+                }
+                val baos = ByteArrayOutputStream(16_384)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 64, baos)
+                bmp.recycle()
+                val bytes = baos.toByteArray()
+                if (bytes.isNotEmpty() && bytes.size <= 80_000) {
+                    frames.add(bytes)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Keyframe extraction skipped (falling back to audio-only)", e)
+        } finally {
+            runCatching { retriever.release() }
+        }
+        frames
     }
 
     // Scans 16 kHz mono PCM to detect active speech windows, median pitch, RMS energy, and cadence hints.
@@ -626,30 +679,62 @@ class VideoMetadataInspector(private val context: Context) {
         frameSize: Int,
         sampleRate: Int
     ): Float {
-        val minLag = sampleRate / 320 // ~50
-        val maxLag = sampleRate / 75  // ~213
-        var bestLag = -1
-        var bestCorr = 0.0
-        var zeroLagEnergy = 0.0
+        val minLag = sampleRate / 340 // ~47
+        val maxLag = sampleRate / 78  // ~205
 
+        // Apply a 1-pole high-pass filter (~110 Hz) so soft piano BGM / mic rumble never forces octave halving.
+        val hpAlpha = 0.955
+        val filtered = DoubleArray(frameSize)
+        var prevIn = samples[offset].toDouble()
+        var prevOut = 0.0
+        var zeroLagEnergy = 0.0
         for (i in 0 until frameSize) {
-            val v = samples[offset + i].toDouble()
-            zeroLagEnergy += v * v
+            val cur = samples[offset + i].toDouble()
+            val hp = hpAlpha * (prevOut + cur - prevIn)
+            prevIn = cur
+            prevOut = hp
+            filtered[i] = hp
+            zeroLagEnergy += hp * hp
         }
         if (zeroLagEnergy <= 1.0) return 0f
 
-        for (lag in minLag..minOf(maxLag, frameSize / 2)) {
+        val upperLag = minOf(maxLag, frameSize / 2)
+        val corrByLag = DoubleArray(upperLag + 1)
+        var bestLag = -1
+        var bestCorr = 0.0
+
+        for (lag in minLag..upperLag) {
             var corr = 0.0
             for (i in 0 until frameSize - lag) {
-                corr += samples[offset + i].toDouble() * samples[offset + i + lag].toDouble()
+                corr += filtered[i] * filtered[i + lag]
             }
             val normalized = corr / zeroLagEnergy
+            corrByLag[lag] = normalized
             if (normalized > bestCorr) {
                 bestCorr = normalized
                 bestLag = lag
             }
         }
-        return if (bestCorr > 0.42 && bestLag > 0) sampleRate.toFloat() / bestLag else 0f
+        if (bestCorr <= 0.40 || bestLag <= 0) return 0f
+
+        // Octave-error guard: if half-lag (double frequency) is nearly as strong, pick the true higher fundamental.
+        val halfLagCenter = bestLag / 2
+        if (halfLagCenter >= minLag) {
+            val searchLo = maxOf(minLag, halfLagCenter - 4)
+            val searchHi = minOf(upperLag, halfLagCenter + 4)
+            var halfBestLag = halfLagCenter
+            var halfBestCorr = 0.0
+            for (l in searchLo..searchHi) {
+                if (corrByLag[l] > halfBestCorr) {
+                    halfBestCorr = corrByLag[l]
+                    halfBestLag = l
+                }
+            }
+            if (halfBestCorr >= bestCorr * 0.80 && halfBestCorr >= 0.36) {
+                bestLag = halfBestLag
+            }
+        }
+        return sampleRate.toFloat() / bestLag
     }
 
     private fun decodeAudioSamples(
@@ -784,15 +869,14 @@ class VideoMetadataInspector(private val context: Context) {
         return baos.toByteArray()
     }
 
-    // Maps median fundamental frequency (Hz) to a human-readable vocal range label.
+    // Maps median fundamental frequency (Hz) to a neutral acoustic hint (never forcing gender labels).
     private fun classifyVoiceProfile(pitchHz: Float): String {
         val rounded = pitchHz.roundToInt()
         return when {
-            pitchHz < 115f -> "Deep Baritone (~$rounded Hz)"
-            pitchHz < 148f -> "Commanding Tenor (~$rounded Hz)"
-            pitchHz < 190f -> "Warm Mid-Range (~$rounded Hz)"
-            pitchHz < 235f -> "Expressive Alto (~$rounded Hz)"
-            else -> "Bright Soprano (~$rounded Hz)"
+            pitchHz < 120f -> "Low Register (~$rounded Hz hint)"
+            pitchHz < 165f -> "Mid Register (~$rounded Hz hint)"
+            pitchHz < 220f -> "Upper-Mid Register (~$rounded Hz hint)"
+            else -> "High Register (~$rounded Hz hint)"
         }
     }
 }

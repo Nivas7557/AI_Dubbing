@@ -164,7 +164,7 @@ def transcribe_ref(ref_wav: Path) -> str:
         print("Whisper ref transcript skipped:", e)
         return ""
 
-def try_indic_f5(text: str, ref_wav: Path, ref_text: str, out_wav: Path) -> bool:
+def try_indic_f5(text: str, ref_wav: Path, ref_text: str, out_wav: Path):
     global _INDIC_F5_MODEL
     try:
         if _INDIC_F5_MODEL is None:
@@ -179,22 +179,36 @@ def try_indic_f5(text: str, ref_wav: Path, ref_text: str, out_wav: Path) -> bool
             if np.max(np.abs(wav_np)) > 1.0:
                 wav_np = wav_np / 32768.0
             sf.write(str(out_wav), wav_np, 24000)
-            return True
+            return True, ""
+        return False, "IndicF5 returned empty audio array."
     except Exception as e:
-        print("IndicF5 unavailable, falling back to Seed-VC:", e)
-    return False
+        msg = f"{type(e).__name__}: {e}"
+        print("IndicF5 unavailable, falling back to Seed-VC:", msg)
+        return False, msg
 
-def clone_with_seed_vc(src_wav, ref_wav, out_dir, diffusion_steps, f0_cond):
-    subprocess.run([
-        "python", str(SEED_VC_DIR / "inference.py"),
-        "--source", str(src_wav),
-        "--target", str(ref_wav),
-        "--output", str(out_dir),
-        "--diffusion-steps", str(int(diffusion_steps)),
-        "--f0-condition", "True" if f0_cond else "False",
-        "--length-adjust", "1.0"
-    ], check=True)
+def clone_with_seed_vc(src_wav, ref_wav, out_dir, diffusion_steps, f0_cond=False):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    def _run_vc(use_f0: bool):
+        cmd = [
+            sys.executable, str(SEED_VC_DIR / "inference.py"),
+            "--source", str(Path(src_wav).resolve()),
+            "--target", str(Path(ref_wav).resolve()),
+            "--output", str(Path(out_dir).resolve()),
+            "--diffusion-steps", str(max(10, min(50, int(diffusion_steps)))),
+            "--f0-condition", "True" if use_f0 else "False",
+            "--length-adjust", "1.0"
+        ]
+        return subprocess.run(cmd, cwd=str(SEED_VC_DIR), capture_output=True, text=True)
+    proc = _run_vc(f0_cond)
+    if proc.returncode != 0 and f0_cond:
+        print("Seed-VC f0-condition=True failed; retrying speech mode (False)...")
+        proc = _run_vc(False)
+    if proc.returncode != 0:
+        err_tail = "\n".join((proc.stderr or proc.stdout or "").strip().splitlines()[-12:])
+        raise RuntimeError(f"Seed-VC failed (exit {proc.returncode}): {err_tail}")
     generated = sorted(out_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not generated:
+        raise RuntimeError("Seed-VC finished without writing a WAV file.")
     return generated[0]
 
 def apply_word_envelope_and_timber(seg_data, sr, seg, tuning):
@@ -448,8 +462,10 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
         audio_info = sf.info(str(orig_wav))
         sr = 24000
         master_dub = np.zeros(int((audio_info.duration + 0.5) * sr), dtype=np.float32)
-        steps = int(tuning.get("diffusion_steps", 32))
-        f0_cond = bool(tuning.get("f0_condition", True))
+        steps = int(tuning.get("diffusion_steps", 28))
+        # Seed-VC speech mode MUST use f0_condition=False (True is reserved for singing & heavier checkpoints).
+        f0_cond = bool(tuning.get("f0_condition", False))
+        warnings = []
 
         import librosa, pyrubberband as pyrb
         for idx, seg in enumerate(segments):
@@ -466,12 +482,19 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
             cloned_wav = None
             if adr_driver and adr_driver.exists():
                 vc_out = job_dir / f"vc_adr_{idx}"
-                vc_out.mkdir(exist_ok=True)
-                cloned_wav = clone_with_seed_vc(adr_driver, ref_file, vc_out, steps, f0_cond)
+                try:
+                    cloned_wav = clone_with_seed_vc(adr_driver, ref_file, vc_out, steps, f0_cond)
+                except Exception as vc_err:
+                    warnings.append(f"Cue {idx + 1} ADR Seed-VC skipped: {vc_err}")
+                    print(warnings[-1])
+                    cloned_wav = adr_driver
             elif target_lang in INDIC_F5_LANGS:
                 f5_out = job_dir / f"indicf5_{idx}.wav"
-                if try_indic_f5(seg["dubbed_text"], ref_file, ref_texts.get(ref_key, ""), f5_out):
+                ok_f5, err_f5 = try_indic_f5(seg["dubbed_text"], ref_file, ref_texts.get(ref_key, ""), f5_out)
+                if ok_f5:
                     cloned_wav = f5_out
+                elif idx == 0 and err_f5:
+                    warnings.append(f"IndicF5 skipped ({err_f5[:120]})")
 
             if cloned_wav is None:
                 base_mp3 = job_dir / f"base_{idx}.mp3"
@@ -479,8 +502,12 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
                 asyncio.run(gen_edge_fallback(seg["dubbed_text"], pick_edge_voice(target_lang, spk), base_mp3))
                 subprocess.run(["ffmpeg", "-y", "-i", str(base_mp3), "-ar", str(sr), "-ac", "1", str(base_wav)], check=True)
                 vc_out = job_dir / f"vc_fb_{idx}"
-                vc_out.mkdir(exist_ok=True)
-                cloned_wav = clone_with_seed_vc(base_wav, ref_file, vc_out, steps, f0_cond)
+                try:
+                    cloned_wav = clone_with_seed_vc(base_wav, ref_file, vc_out, steps, f0_cond)
+                except Exception as vc_err:
+                    warnings.append(f"Seed-VC fallback skipped cue {idx + 1}: {str(vc_err)[:140]}")
+                    print(warnings[-1])
+                    cloned_wav = base_wav
 
             seg_data, _ = librosa.load(str(cloned_wav), sr=sr, mono=True)
             seg_data = apply_word_envelope_and_timber(seg_data, sr, seg, tuning)
@@ -536,12 +563,17 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
             ], check=True)
 
         done_msg = "Cinema 1:1 Dub + MuseTalk Lip-Sync Ready!" if lip_synced_ok else "Cinema 1:1 Cloned Dub Ready!"
+        if warnings:
+            done_msg += f" ({len(warnings)} note(s))"
         JOBS[job_id].update(
             status="completed", stage=done_msg, progress_percent=100,
+            warnings=warnings[:5],
             result_video_url=f"/api/download/{job_id}"
         )
     except Exception as e:
-        JOBS[job_id].update(status="failed", error_message=str(e))
+        import traceback
+        tb = traceback.format_exc().splitlines()[-6:]
+        JOBS[job_id].update(status="failed", error_message=f"{e}\n" + " | ".join(tb))
 
 @app.get("/health")
 def health():

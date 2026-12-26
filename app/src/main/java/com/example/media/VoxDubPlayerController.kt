@@ -26,6 +26,32 @@ enum class ActiveAudioTrack {
     DUB_ONLY
 }
 
+data class TrackMixState(
+    val mutedTracks: Set<String> = emptySet(),
+    val soloTracks: Set<String> = emptySet(),
+    val trackVolumes: Map<String, Float> = emptyMap()
+) {
+    companion object {
+        const val ORIGINAL_TRACK_KEY = "__ORIGINAL__"
+        const val BGM_TRACK_KEY = "__BGM__"
+    }
+
+    fun effectiveGain(trackKey: String): Float {
+        if (soloTracks.isNotEmpty()) {
+            if (trackKey !in soloTracks) return 0f
+        } else if (trackKey in mutedTracks) {
+            return 0f
+        }
+        return (trackVolumes[trackKey] ?: 1.0f).coerceIn(0f, 1.5f)
+    }
+}
+
+data class SpeakerAudioSpan(
+    val startMs: Long,
+    val endMs: Long,
+    val speakerId: String
+)
+
 data class PlayerPlaybackState(
     val isPlaying: Boolean = false,
     val currentPositionMs: Long = 0L,
@@ -54,6 +80,8 @@ class VoxDubPlayerController(
     private var bgmBalance: Float = 0.35f
     private var livePitch: Float = 1.0f
     private var lipOffsetMs: Int = 0
+    private var trackMixState: TrackMixState = TrackMixState()
+    private var speakerSpans: List<SpeakerAudioSpan> = emptyList()
     private var hasDubAudio: Boolean = false
     private var hasBgmAudio: Boolean = false
     private var isColabRemuxed: Boolean = false
@@ -190,6 +218,13 @@ class VoxDubPlayerController(
         }
     }
 
+    // Updates real-time Mute/Solo/Volume controls from the Multi-Track Timeline UI.
+    fun updateTrackMixState(state: TrackMixState, spans: List<SpeakerAudioSpan>) {
+        this.trackMixState = state
+        this.speakerSpans = spans
+        applyVolumesAndParams()
+    }
+
     // Toggles synchronized play/pause across video, dubbed voice, and clean BGM players.
     fun togglePlayPause() {
         if (videoPlayer.isPlaying) {
@@ -221,26 +256,54 @@ class VoxDubPlayerController(
         _playbackState.value = _playbackState.value.copy(currentPositionMs = clamped)
     }
 
+    private fun resolveDubGainAtPosition(posMs: Long): Float {
+        if (trackMixState.mutedTracks.isEmpty() && trackMixState.soloTracks.isEmpty() && trackMixState.trackVolumes.isEmpty()) {
+            return 1.0f
+        }
+        val activeSpan = speakerSpans.firstOrNull { posMs in it.startMs..it.endMs }
+        return if (activeSpan != null) {
+            trackMixState.effectiveGain(activeSpan.speakerId).coerceIn(0f, 1.0f)
+        } else {
+            // Between cues, allow reverb/tail smoothly unless all speaker tracks are muted/soloed out.
+            val speakerKeys = speakerSpans.map { it.speakerId }.distinct()
+            if (speakerKeys.isEmpty()) 1.0f
+            else speakerKeys.maxOf { trackMixState.effectiveGain(it) }.coerceIn(0f, 1.0f)
+        }
+    }
+
     private fun applyVolumesAndParams() {
         val track = _playbackState.value.activeTrack
+        val posMs = videoPlayer.currentPosition.coerceAtLeast(0L)
+        val origMix = trackMixState.effectiveGain(TrackMixState.ORIGINAL_TRACK_KEY).coerceIn(0f, 1.0f)
+        val bgmMix = trackMixState.effectiveGain(TrackMixState.BGM_TRACK_KEY).coerceIn(0f, 1.0f)
+        val hasTimelineOverride = trackMixState.soloTracks.isNotEmpty() ||
+            TrackMixState.ORIGINAL_TRACK_KEY in trackMixState.mutedTracks ||
+            TrackMixState.BGM_TRACK_KEY in trackMixState.mutedTracks ||
+            trackMixState.trackVolumes.isNotEmpty()
+
         when {
             hasDubAudio -> {
+                val dubGain = resolveDubGainAtPosition(posMs)
                 when (track) {
                     ActiveAudioTrack.ORIGINAL -> {
-                        videoPlayer.volume = 1.0f
-                        dubAudioPlayer.volume = 0.0f
-                        bgmAudioPlayer.volume = 0.0f
+                        videoPlayer.volume = if (hasTimelineOverride) origMix else 1.0f
+                        dubAudioPlayer.volume = if (trackMixState.soloTracks.isNotEmpty()) dubGain else 0.0f
+                        bgmAudioPlayer.volume = if (hasBgmAudio && trackMixState.soloTracks.contains(TrackMixState.BGM_TRACK_KEY)) {
+                            (bgmBalance * bgmMix).coerceIn(0f, 1f)
+                        } else 0.0f
                     }
                     ActiveAudioTrack.AI_DUBBED -> {
-                        // NEVER bleed original actor's voice into dubbed preview!
-                        videoPlayer.volume = 0.0f
-                        dubAudioPlayer.volume = 1.0f
-                        bgmAudioPlayer.volume = if (hasBgmAudio) bgmBalance else 0.0f
+                        // Keep original voice muted unless explicitly unmuted/soloed via multi-track timeline.
+                        videoPlayer.volume = if (TrackMixState.ORIGINAL_TRACK_KEY in trackMixState.soloTracks) origMix else 0.0f
+                        dubAudioPlayer.volume = dubGain
+                        bgmAudioPlayer.volume = if (hasBgmAudio) (bgmBalance * bgmMix).coerceIn(0f, 1f) else 0.0f
                     }
                     ActiveAudioTrack.DUB_ONLY -> {
                         videoPlayer.volume = 0.0f
-                        dubAudioPlayer.volume = 1.0f
-                        bgmAudioPlayer.volume = 0.0f
+                        dubAudioPlayer.volume = dubGain
+                        bgmAudioPlayer.volume = if (TrackMixState.BGM_TRACK_KEY in trackMixState.soloTracks && hasBgmAudio) {
+                            (bgmBalance * bgmMix).coerceIn(0f, 1f)
+                        } else 0.0f
                     }
                 }
                 dubAudioPlayer.playbackParameters = if (abs(livePitch - 1.0f) < 0.02f) {
@@ -250,10 +313,10 @@ class VoxDubPlayerController(
                 }
             }
             isColabRemuxed -> {
-                videoPlayer.volume = if (track == ActiveAudioTrack.ORIGINAL) 0.0f else 1.0f
+                videoPlayer.volume = if (track == ActiveAudioTrack.ORIGINAL) 0.0f else origMix
             }
             else -> {
-                videoPlayer.volume = 1.0f
+                videoPlayer.volume = origMix
             }
         }
     }
@@ -287,8 +350,9 @@ class VoxDubPlayerController(
                 )
                 if (videoPlayer.isPlaying && (hasDubAudio || hasBgmAudio)) {
                     syncSecondaryTracksToVideo(forceSeek = false)
+                    applyVolumesAndParams()
                 }
-                delay(80L)
+                delay(55L)
             }
         }
     }

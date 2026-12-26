@@ -73,6 +73,7 @@ import com.example.ui.components.AudioFxRackCard
 import com.example.ui.components.BatchStudioMasterCard
 import com.example.ui.components.DialogueCueCard
 import com.example.ui.components.FrozenVideoPreviewDeck
+import com.example.ui.components.MultiTrackTimelineCard
 import com.example.ui.components.NeuralEngineTuningCard
 import com.example.ui.components.OpenSourceOfflineModelsCard
 import com.example.ui.components.QuotaLimitBannerCard
@@ -85,7 +86,7 @@ private enum class StudioTab(
     val icon: ImageVector
 ) {
     CUES("Cues", StudioIcons.Subtitles),
-    MIXER("Mixer", StudioIcons.Tune),
+    MIXER("Timeline", StudioIcons.Tune),
     FX("FX Rack", StudioIcons.GraphicEq),
     PITCH("Pitch", StudioIcons.ShowChart),
     BATCH("Batch", StudioIcons.LibraryAddCheck)
@@ -112,6 +113,7 @@ fun PlayerLabScreen(
     val adrGuideFiles by viewModel.adrGuideFiles.collectAsStateWithLifecycle()
     val recordingAdrSegmentId by viewModel.recordingAdrSegmentId.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val trackMixState by viewModel.trackMixState.collectAsStateWithLifecycle()
     val isIsolatingBgm by viewModel.isIsolatingBgm.collectAsStateWithLifecycle()
     val isStereoBgmIsolated by viewModel.isStereoBgmIsolated.collectAsStateWithLifecycle()
     val studioNotice by viewModel.studioNotice.collectAsStateWithLifecycle()
@@ -143,6 +145,10 @@ fun PlayerLabScreen(
             dubbedAudioPath = currentProject.dubbedAudioPath,
             colabVideoPath = currentProject.colabResultVideoPath
         )
+    }
+
+    LaunchedEffect(segments) {
+        viewModel.syncTimelineSpans(segments)
     }
 
     Scaffold(
@@ -436,6 +442,22 @@ fun PlayerLabScreen(
                             }
 
                             StudioTab.MIXER -> {
+                                item {
+                                    MultiTrackTimelineCard(
+                                        durationMs = currentProject.durationMs.coerceAtLeast(playbackState.durationMs),
+                                        currentPositionMs = playbackState.currentPositionMs,
+                                        videoFps = currentProject.fps,
+                                        segments = segments,
+                                        hasCleanBgm = playbackState.hasCleanBgm,
+                                        mixState = trackMixState,
+                                        onSeekTo = viewModel::seekTo,
+                                        onToggleMute = viewModel::toggleTrackMute,
+                                        onToggleSolo = viewModel::toggleTrackSolo,
+                                        onVolumeChange = viewModel::updateTrackVolume,
+                                        onResetMix = viewModel::resetTimelineMix,
+                                        onCueClick = { cue -> viewModel.seekTo(cue.startMs) }
+                                    )
+                                }
                                 item {
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

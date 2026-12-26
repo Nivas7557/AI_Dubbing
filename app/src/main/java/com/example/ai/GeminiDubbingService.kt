@@ -70,15 +70,15 @@ class GeminiDubbingService(private val context: Context) {
                     properties = mapOf(
                         "startMs" to Schema.integer(description = "Dialogue cue start timestamp in milliseconds"),
                         "endMs" to Schema.integer(description = "Dialogue cue end timestamp in milliseconds"),
-                        "speakerId" to Schema.string(description = "Consistent speaker label including detected gender/timbre, e.g. Hero (Male Baritone), Speaker 2 (Warm Female), Narrator (Male)"),
-                        "originalText" to Schema.string(description = "Transcribed original spoken line"),
+                        "speakerId" to Schema.string(description = "Consistent speaker label including TRUE heard/seen gender and vocal warmth, e.g. Host (Warm Female), Speaker 2 (Male)"),
+                        "originalText" to Schema.string(description = "Complete, verbatim transcription of every spoken word in this cue"),
                         "dubbedText" to Schema.string(
-                            description = "Concise, punchy OTT dialogue in target language strictly sized to fit (endMs - startMs) seconds at natural speaking speed, without stage directions or brackets"
+                            description = "Complete, meaning-faithful, natural spoken translation in target language covering EVERY clause in originalText (never drop phrases or omit sentences), without stage directions or brackets"
                         ),
                         "syllableCount" to Schema.integer(description = "Approximate syllable count of dubbedText"),
                         "emotion" to Schema.enumeration(
                             values = EmotionTag.entries.map { it.name },
-                            description = "Dominant vocal Navarasa emotion of this segment (choose from the 54 acting emotions)"
+                            description = "True vocal Navarasa emotion actually heard in the voice and seen on the speaker's face (do NOT force Raudra/Bibhatsa for calm or smiling conversational speech)"
                         ),
                         "pitchScale" to Schema.double(description = "Relative vocal pitch multiplier between 0.75 and 1.30"),
                         "speakingRate" to Schema.double(description = "Relative speaking cadence multiplier between 0.80 and 1.30"),
@@ -151,14 +151,15 @@ class GeminiDubbingService(private val context: Context) {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    // Streams Gemini's multimodal analysis of extracted WAV/video bytes into timed dubbing cues.
+    // Streams Gemini's multimodal analysis of extracted WAV audio + optional keyframes into timed dubbing cues.
     suspend fun analyzeAndGenerateLipTimedDub(
         projectId: Long,
         mediaBytes: ByteArray,
         mimeType: String,
         telemetry: VideoTelemetry,
         targetLanguage: DubLanguage,
-        speechWindows: List<AcousticSpeechWindow> = emptyList()
+        speechWindows: List<AcousticSpeechWindow> = emptyList(),
+        videoFrames: List<ByteArray> = emptyList()
     ): GeminiDubbingAnalysis {
         val acousticAnchorsText = if (speechWindows.isNotEmpty()) {
             buildString {
@@ -166,7 +167,7 @@ class GeminiDubbingService(private val context: Context) {
                 speechWindows.take(40).forEachIndexed { idx, w ->
                     appendLine(
                         "  #${idx + 1}: [${w.startMs}ms..${w.endMs}ms] (${String.format(java.util.Locale.US, "%.1fs", (w.endMs - w.startMs) / 1000.0)}) " +
-                            "pitch=${w.avgPitchHz.toInt()}Hz energy=${String.format(java.util.Locale.US, "%.2f", w.peakRms)} style=${w.tempoHint}"
+                            "energy=${String.format(java.util.Locale.US, "%.2f", w.peakRms)} style=${w.tempoHint}"
                     )
                 }
             }
@@ -174,34 +175,43 @@ class GeminiDubbingService(private val context: Context) {
             "ACOUSTIC SPEECH WINDOWS: Listen closely to the raw audio track for natural pauses and emotional shifts."
         }
 
-        val charBudgetRule = if (targetLanguage == DubLanguage.ENGLISH || targetLanguage == DubLanguage.SPANISH || targetLanguage == DubLanguage.FRENCH) {
-            "~13-14 characters per second"
+        val visualHintLine = if (videoFrames.isNotEmpty()) {
+            "- Attached ${videoFrames.size} video keyframes so you can visually verify each speaker's gender, age, smiling warmth, and facial expression."
         } else {
-            "~10-12 non-space characters per second"
+            "- Audio-only analysis: identify gender and tone purely from the human voice timbre, resonance, and speaking cadence (ignore background music bass)."
+        }
+
+        val charBudgetRule = if (targetLanguage == DubLanguage.ENGLISH || targetLanguage == DubLanguage.SPANISH || targetLanguage == DubLanguage.FRENCH) {
+            "~13-15 characters per second"
+        } else {
+            "~11-14 non-space characters per second"
         }
 
         val promptText = """
-            You are an expert OTT Cinema Dubbing Director (like Netflix / Prime Video multi-language audio localization).
-            Analyze the extracted audio track carefully so translated dialogue locks tightly onto the original speaker's timing, cadence, tone, and emotional arc:
+            You are an expert OTT Cinema Dubbing Director (like Netflix / Prime Video multi-language localization).
+            Analyze the extracted audio track${if (videoFrames.isNotEmpty()) " AND the attached video keyframes" else ""} carefully so translated dialogue preserves FULL meaning, exact speaker gender, authentic tone, and smooth natural flow:
             - Total clip duration: ${telemetry.durationMs} ms (${telemetry.fps} FPS)
-            - Detected speaker baseline pitch: ${telemetry.estimatedPitchHz.toInt()} Hz (${telemetry.voiceProfileLabel})
             - Detected natural silence gaps: ${telemetry.detectedPausesCount}
             - Target dubbing language: ${targetLanguage.displayName} (${targetLanguage.localeTag})
+            $visualHintLine
             $acousticAnchorsText
-            CRITICAL OTT DUBBING, AUDIO-TIMING LOCK & EMOTION TRANSFER RULES:
-            1. Anchor your [startMs, endMs] timestamps onto the acoustic speech bursts above (respecting real silences between bursts instead of inventing empty dead gaps or running through silent BGM!).
-            2. Do NOT produce verbose literal word-for-word translation! Adapt phrasing into punchy, spoken ${targetLanguage.displayName} dialogue that finishes comfortably inside (endMs - startMs).
-            3. STRICT SPEAKING-TIME BUDGET (CRITICAL): Keep each cue's dubbedText around $charBudgetRule (roughly 2-3 natural spoken words per second). Never cram a long sentence into a 2-second burst — keep phrasing concise so TTS speaks smoothly at 0.9x-1.15x without rushing or cutting words!
-            4. EMOTION, SPEED & INTRA-SENTENCE PROSODY SPLITTING: Mirror the speaker's exact emotional shift, pitch rise/drop, whisper softness, or urgent speed. Whenever tone or intensity changes mid-line, split it at the acoustic transition into consecutive beats with matching emotion, pitchScale (0.78..1.25), speakingRate (0.80..1.25), and energyLevel (0.25..1.0).
-            5. Identify distinct speakers consistently using speakerId with gender/timbre (e.g., "Hero (Male Baritone)", "Speaker 2 (Female)").
-            6. Keep all timestamps cleanly within 0..${telemetry.durationMs} ms without overlapping cues. Avoid tiny sub-650 ms fragments unless it is a sharp exclamation.
-            7. Write pure spoken ${targetLanguage.displayName} dialogue with natural punctuation (!, ..., ?) and zero bracketed stage notes.
+            CRITICAL ACCURACY, GENDER, EMOTION & COMPLETENESS RULES:
+            1. TRUE SPEAKER GENDER & TIMBRE (CRITICAL): Determine each speaker's gender, age, and vocal warmth DIRECTLY from the voice timbre${if (videoFrames.isNotEmpty()) " and the speaker's face in the keyframes" else ""}. Background piano/music can confuse naive pitch trackers — NEVER label a female speaker as "Male Baritone" or vice versa! Use clear speakerId labels like "Host (Warm Female)" or "Guest (Male)".
+            2. TRUE EMOTION MATCHING (CRITICAL): Match the ACTUAL emotion you hear and see! A warm, calm, smiling, or reflective podcast/advice speaker should be tagged TENDER, SOOTHING, SERENE, NEUTRAL, PLAYFUL, TEASING, or HAPPY — do NOT falsely assign BIBHATSA (Cold Scorn/Cynical/Bitter) or RAUDRA (Threatening/Fierce/Angry) just because the topic mentions a flaw or mistake!
+            3. 100% COMPLETE, MEANING-FAITHFUL TRANSLATION (CRITICAL): First transcribe every spoken word accurately into `originalText`. Then translate EVERY clause, thought, and nuance into natural, fluent spoken ${targetLanguage.displayName} in `dubbedText`. NEVER drop phrases, skip clauses, or omit short exclamations like "Oh yes", "Whenever you try to...", or "who cannot take correction"!
+            4. NATURAL SPOKEN FLOW & TIMING: Keep phrasing idiomatic and spoken (not stiff textbook literal), aiming roughly around $charBudgetRule so TTS delivers it smoothly around 0.90x–1.18x. It is much better to be slightly natural and complete than to delete meaning!
+            5. TIMING CONTINUITY: Anchor [startMs, endMs] cleanly onto real speech boundaries without overlapping cues. Avoid unnecessary dead gaps between consecutive phrases of the same sentence so playback flows smoothly and continuously.
+            6. PROSODY TUNING: Set pitchScale (0.85..1.18), speakingRate (0.88..1.18), and energyLevel (0.35..0.95) accurately for the speaker's real delivery (warm conversational speech is typically ~0.55–0.78 energy, ~0.96–1.05 rate).
+            7. Write pure spoken ${targetLanguage.displayName} dialogue with natural punctuation (,, ., ?, !) and zero bracketed stage notes.
             8. If the clip has little or no speech, return at least 1 scene narration segment within [0, ${minOf(telemetry.durationMs, 4000L)}].
         """.trimIndent()
 
         verifyAppCheckBeforeAiCall(context)
 
         val requestContent = content {
+            videoFrames.take(3).forEach { jpegBytes ->
+                inlineData(jpegBytes, "image/jpeg")
+            }
             inlineData(mediaBytes, mimeType)
             text(promptText)
         }

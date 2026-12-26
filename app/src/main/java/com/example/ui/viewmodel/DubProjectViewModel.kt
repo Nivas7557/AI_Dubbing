@@ -39,6 +39,8 @@ import com.example.domain.model.encodeWordInflections
 import com.example.media.ActiveAudioTrack
 import com.example.media.ExportState
 import com.example.media.PlayerPlaybackState
+import com.example.media.SpeakerAudioSpan
+import com.example.media.TrackMixState
 import com.example.media.VoxDubPlayerController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -158,6 +160,8 @@ class DubProjectViewModel(
 
     private val _playbackState = MutableStateFlow(PlayerPlaybackState())
     val playbackState: StateFlow<PlayerPlaybackState> = _playbackState.asStateFlow()
+    private val _trackMixState = MutableStateFlow(TrackMixState())
+    val trackMixState: StateFlow<TrackMixState> = _trackMixState.asStateFlow()
     private var playbackObserverStarted = false
 
     init {
@@ -293,6 +297,47 @@ class DubProjectViewModel(
         val next = _modulationState.value.copy(lipOffsetMs = offsetMs.coerceIn(-300, 300))
         _modulationState.value = next
         playerControllerInstance?.updateModulation(next.bgmBalance, next.pitchShift, next.lipOffsetMs)
+    }
+
+    private fun pushTrackMixToPlayer(mixState: TrackMixState) {
+        val spans = segments.value.map { SpeakerAudioSpan(it.startMs, it.endMs, it.speakerId) }
+        playerControllerInstance?.updateTrackMixState(mixState, spans)
+    }
+
+    fun syncTimelineSpans(currentSegments: List<DialogueSegmentEntity>) {
+        val spans = currentSegments.map { SpeakerAudioSpan(it.startMs, it.endMs, it.speakerId) }
+        playerControllerInstance?.updateTrackMixState(_trackMixState.value, spans)
+    }
+
+    fun toggleTrackMute(trackKey: String) {
+        val cur = _trackMixState.value
+        val nextMuted = if (trackKey in cur.mutedTracks) cur.mutedTracks - trackKey else cur.mutedTracks + trackKey
+        val nextSolo = if (trackKey in nextMuted) cur.soloTracks - trackKey else cur.soloTracks
+        val next = cur.copy(mutedTracks = nextMuted, soloTracks = nextSolo)
+        _trackMixState.value = next
+        pushTrackMixToPlayer(next)
+    }
+
+    fun toggleTrackSolo(trackKey: String) {
+        val cur = _trackMixState.value
+        val nextSolo = if (trackKey in cur.soloTracks) cur.soloTracks - trackKey else cur.soloTracks + trackKey
+        val nextMuted = if (trackKey in nextSolo) cur.mutedTracks - trackKey else cur.mutedTracks
+        val next = cur.copy(mutedTracks = nextMuted, soloTracks = nextSolo)
+        _trackMixState.value = next
+        pushTrackMixToPlayer(next)
+    }
+
+    fun updateTrackVolume(trackKey: String, volume: Float) {
+        val cur = _trackMixState.value
+        val next = cur.copy(trackVolumes = cur.trackVolumes + (trackKey to volume.coerceIn(0f, 1.0f)))
+        _trackMixState.value = next
+        pushTrackMixToPlayer(next)
+    }
+
+    fun resetTimelineMix() {
+        val next = TrackMixState()
+        _trackMixState.value = next
+        pushTrackMixToPlayer(next)
     }
 
     fun selectVoicePersona(persona: StudioVoicePersona) {
@@ -490,7 +535,11 @@ class DubProjectViewModel(
         _selectedVoicePersona.value = persona
         viewModelScope.launch {
             val all = container.projectRepository.getSegments(projectId)
-            val speakerLabel = if (persona == StudioVoicePersona.AUTO) "Speaker 1" else persona.apiVoiceName
+            val speakerLabel = if (persona == StudioVoicePersona.AUTO) {
+                "Speaker 1"
+            } else {
+                "${persona.apiVoiceName} (${persona.gender.label})"
+            }
             val updated = all.map { seg ->
                 if (persona == StudioVoicePersona.AUTO && StudioVoicePersona.fromRaw(seg.speakerId) == null) {
                     seg
@@ -502,9 +551,9 @@ class DubProjectViewModel(
                 container.projectRepository.replaceSegments(projectId, updated)
                 val offline = isOfflineRenderActive()
                 _studioNotice.value = if (offline) {
-                    "Voice set to ${persona.displayName} for ${updated.size} cues. (Offline TTS uses 1 system voice; switch to Gemini/Colab for cast voices.)"
+                    "Voice set to ${persona.displayName} (${persona.gender.label}) for ${updated.size} cues. (Offline TTS uses 1 system voice; switch to Gemini/Colab for cast voices.)"
                 } else {
-                    "Voice set to ${persona.displayName} for all ${updated.size} cues. Tap Re-Render All to bake."
+                    "Voice updated to $speakerLabel on all ${updated.size} cues. Tap Re-Render All to bake."
                 }
             }
         }
@@ -742,8 +791,13 @@ class DubProjectViewModel(
                 val videoFile = File(current.videoUri)
                 val videoUri = if (videoFile.exists()) Uri.fromFile(videoFile) else Uri.parse(current.videoUri)
 
-                _pipelineState.value = PipelineUiState.Working("Extracting clean audio & scanning vocal timing...", 35)
+                _pipelineState.value = PipelineUiState.Working("Extracting clean audio & visual expression cues...", 35)
                 val audioPayload = container.metadataInspector.prepareAudioFirstPayloadForGemini(videoUri)
+                val keyframes = container.metadataInspector.extractPreviewKeyframes(
+                    uri = videoUri,
+                    durationMs = current.durationMs,
+                    maxFrames = 3
+                )
 
                 val telemetry = VideoTelemetry(
                     durationMs = current.durationMs,
@@ -757,7 +811,7 @@ class DubProjectViewModel(
                 )
 
                 _pipelineState.value = PipelineUiState.Working(
-                    "Translating dialogue to ${targetLanguage.displayName} (${audioPayload.speechWindows.size} acoustic bursts)...",
+                    "Translating dialogue to ${targetLanguage.displayName} (${audioPayload.speechWindows.size} bursts, ${keyframes.size} frames)...",
                     60
                 )
                 val analysis = container.geminiDubbingService.analyzeAndGenerateLipTimedDub(
@@ -766,7 +820,8 @@ class DubProjectViewModel(
                     mimeType = audioPayload.mimeType,
                     telemetry = telemetry,
                     targetLanguage = targetLanguage,
-                    speechWindows = audioPayload.speechWindows
+                    speechWindows = audioPayload.speechWindows,
+                    videoFrames = keyframes
                 )
 
                 container.projectRepository.replaceSegments(projectId, analysis.segments)
