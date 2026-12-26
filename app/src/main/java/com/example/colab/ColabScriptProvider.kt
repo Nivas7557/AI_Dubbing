@@ -18,26 +18,27 @@ object ColabScriptProvider {
 
     val colabNotebookCellScript: String = """
 # ============================================================
-# VoxDub Cinema 1:1 Voice Clone GPU Worker (Option 2)
-# Works on: Google Colab T4, Kaggle T4x2, HuggingFace Space, or Local PC GPU
+# VoxDub Cinema 1:1 Voice Clone + MuseTalk v1.5 Lip-Sync (Option 2)
+# 100% Free GPU Friendly: Google Colab T4 (15GB) & Kaggle T4x2
 # Pipeline: Demucs (Dry Vocals + Clean BGM) -> Auto Speaker Ref Sample
 #   Priority 1: User Mic ADR / Acting Guide WAV -> Plachtaa/seed-vc (1:1 emotion + timbre!)
 #   Priority 2: AI4Bharat/IndicF5 (Native Telugu/Indic zero-shot clone + Whisper ref text)
-#   Priority 3: Edge-TTS -> Seed-VC (ONLY if neither ADR nor IndicF5 is available)
-# ============================================================
-# One-Click Single-Cell Install (Safe with Colab's preinstalled PyTorch!)
+#   Priority 3: Edge-TTS -> Seed-VC (fallback)
+#   Visual Lip-Sync (when enabled): Active face-shot check -> MuseTalk v1.5 (--use_float16)
 # ============================================================
 import os, re, subprocess, time, sys
 from pathlib import Path
+
+Path("/content").mkdir(parents=True, exist_ok=True)
 
 def sh(cmd, check=True):
     print(f">>> {cmd}")
     return subprocess.run(cmd, shell=True, check=check)
 
-# 1) Core Python deps (keep Colab's matching CUDA torch/torchaudio/torchvision untouched!)
-sh("pip install -q fastapi uvicorn python-multipart demucs soundfile librosa pyrubberband scipy openai-whisper edge-tts transformers accelerate einops")
+# 1) Core Python deps (keep Colab/Kaggle CUDA torch untouched!)
+sh("pip install -q fastapi uvicorn python-multipart demucs soundfile librosa pyrubberband scipy openai-whisper edge-tts transformers accelerate einops uv pyyaml opencv-python-headless")
 
-# 2) Clone Seed-VC & install ONLY non-torch requirements to prevent torch==2.4.0 conflict
+# 2) Clone Seed-VC & install ONLY non-torch requirements
 if not Path("/content/seed-vc").exists():
     sh("git clone -q https://github.com/Plachtaa/seed-vc /content/seed-vc")
 
@@ -52,7 +53,7 @@ if req_in.exists():
     req_safe.write_text("\n".join(safe_lines) + "\n", encoding="utf-8")
     sh(f"pip install -q -r {req_safe}", check=False)
 
-# 3) Install AI4Bharat IndicF5 without overriding Colab's CUDA PyTorch
+# 3) Install AI4Bharat IndicF5 without overriding CUDA PyTorch
 sh("pip install -q --no-deps git+https://github.com/AI4Bharat/IndicF5.git", check=False)
 sh("pip install -q --no-deps vocos f5-tts cached-path", check=False)
 
@@ -61,9 +62,9 @@ if not Path("/usr/local/bin/cloudflared").exists():
     sh("wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64")
     sh("chmod +x /usr/local/bin/cloudflared")
 
-# 5) Write Cinema 1:1 IndicF5 + Seed-VC Worker (server.py) — NO %%writefile magic needed!
+# 5) Write Cinema 1:1 IndicF5 + Seed-VC + MuseTalk v1.5 Worker (server.py)
 SERVER_CODE = r'''
-import os, re, json, uuid, subprocess, threading, shutil, asyncio
+import os, re, json, uuid, subprocess, threading, shutil, asyncio, gc, urllib.request
 from typing import List, Optional
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, Form
@@ -73,8 +74,12 @@ import torch, soundfile as sf, numpy as np
 app = FastAPI()
 JOBS = {}
 WORK = Path("/content/voxdub_work")
-WORK.mkdir(exist_ok=True)
+WORK.mkdir(parents=True, exist_ok=True)
 SEED_VC_DIR = Path("/content/seed-vc")
+MUSETALK_DIR = Path("/content/MuseTalk")
+MUSETALK_VENV = Path("/content/musetalk_venv")
+MUSETALK_PY = MUSETALK_VENV / "bin" / "python"
+MUSETALK_LOCK = threading.Lock()
 
 INDIC_F5_LANGS = {"te", "hi", "ta", "kn", "ml", "bn", "mr", "gu", "or", "pa", "as"}
 EDGE_VOICES = {
@@ -94,7 +99,6 @@ MALE_RE = re.compile(r"\b(male|man|boy|hero|father|dad|brother|son|baritone|teno
 
 def is_female_speaker(speaker_id: str) -> bool:
     s = speaker_id or ""
-    # Check female FIRST so "female"/"woman"/"heroine" never match male substrings
     if FEMALE_RE.search(s):
         return True
     if MALE_RE.search(s):
@@ -139,6 +143,14 @@ def build_speaker_refs(dry_vocals_path, segments, job_dir, uploaded_ref_wav: Opt
 
 _WHISPER_MODEL = None
 _INDIC_F5_MODEL = None
+
+def release_audio_gpu():
+    global _WHISPER_MODEL, _INDIC_F5_MODEL
+    _WHISPER_MODEL = None
+    _INDIC_F5_MODEL = None
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 def transcribe_ref(ref_wav: Path) -> str:
     global _WHISPER_MODEL
@@ -221,6 +233,16 @@ def apply_word_envelope_and_timber(seg_data, sr, seg, tuning):
         seg_data = seg_data + air * 0.22 * lfilter(b, a, seg_data)
     return seg_data.astype(np.float32)
 
+def apply_edge_fade(samples: np.ndarray, sr: int, fade_ms: float = 16.0) -> np.ndarray:
+    fade_len = min(int((fade_ms / 1000.0) * sr), len(samples) // 4)
+    if fade_len <= 1:
+        return samples
+    ramp = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, fade_len, dtype=np.float32)))
+    out = samples.copy()
+    out[:fade_len] *= ramp
+    out[-fade_len:] *= ramp[::-1]
+    return out
+
 async def gen_edge_fallback(text, voice, out_mp3):
     import edge_tts
     await edge_tts.Communicate(text, voice).save(str(out_mp3))
@@ -261,11 +283,156 @@ def apply_audio_fx_ffmpeg(in_wav: Path, out_wav: Path, fx: dict) -> Path:
         print("FFmpeg FX rack skipped:", e)
         return in_wav
 
+def count_face_frames(video_path: Path, sample_count: int = 16) -> int:
+    try:
+        import cv2
+        cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+        clf = cv2.CascadeClassifier(cascade_path)
+        cap = cv2.VideoCapture(str(video_path))
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total <= 0:
+            cap.release()
+            return 0
+        hits = 0
+        step = max(1, total // max(1, sample_count))
+        for idx in range(0, total, step):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = clf.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(48, 48))
+            if len(faces) > 0:
+                hits += 1
+        cap.release()
+        return hits
+    except Exception as e:
+        print("Face pre-check warning:", e)
+        return 1
+
+def ensure_musetalk_installed(job_id: str) -> bool:
+    ready_flag = MUSETALK_DIR / ".voxdub_ready_v15"
+    if ready_flag.exists() and MUSETALK_PY.exists():
+        return True
+    with MUSETALK_LOCK:
+        if ready_flag.exists() and MUSETALK_PY.exists():
+            return True
+        try:
+            JOBS[job_id].update(
+                stage="Installing MuseTalk v1.5 Lip-Sync GPU engine (one-time ~3 min)...",
+                progress_percent=84
+            )
+            if not MUSETALK_DIR.exists():
+                subprocess.run(["git", "clone", "-q", "https://github.com/TMElyralab/MuseTalk.git", str(MUSETALK_DIR)], check=True)
+            if not MUSETALK_PY.exists():
+                subprocess.run(["uv", "venv", "--python", "3.10", str(MUSETALK_VENV)], check=True)
+
+            uv_pip = ["uv", "pip", "install", "--python", str(MUSETALK_PY), "-q"]
+            subprocess.run(
+                uv_pip + ["torch==2.1.2", "torchvision==0.16.2", "torchaudio==2.1.2", "--index-url", "https://download.pytorch.org/whl/cu121"],
+                check=True
+            )
+            mt_req = MUSETALK_DIR / "requirements.txt"
+            mt_safe = MUSETALK_DIR / "requirements-safe.txt"
+            skip_mt = re.compile(r"^\s*(torch|torchaudio|torchvision|mmcv|mmdet|mmpose|mmengine)\s*([=<>!~].*)?$", re.I)
+            lines = [
+                ln for ln in mt_req.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.strip().startswith("#") and not skip_mt.match(ln.strip())
+            ]
+            mt_safe.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            subprocess.run(uv_pip + ["-r", str(mt_safe)], check=False)
+            subprocess.run(uv_pip + ["setuptools", "wheel", "huggingface_hub[cli]", "openmim", "pyyaml", "omegaconf"], check=True)
+            subprocess.run(uv_pip + ["mmengine>=0.10.3", "mmcv==2.1.0", "-f", "https://download.openmmlab.com/mmcv/dist/cu121/torch2.1.0/index.html"], check=True)
+            subprocess.run(uv_pip + ["--no-build-isolation", "mmdet>=3.1.0", "mmpose>=1.1.0"], check=True)
+            if (MUSETALK_DIR / "musetalk" / "whisper").exists():
+                subprocess.run(uv_pip + ["--no-deps", "-e", str(MUSETALK_DIR / "musetalk" / "whisper")], check=False)
+
+            JOBS[job_id].update(
+                stage="Downloading MuseTalk v1.5 lip-sync weights from HuggingFace...",
+                progress_percent=87
+            )
+            models_dir = MUSETALK_DIR / "models"
+            for sub in ["musetalkV15", "sd-vae", "whisper", "dwpose", "face-parse-bisent"]:
+                (models_dir / sub).mkdir(parents=True, exist_ok=True)
+
+            dl_py = (
+                "from huggingface_hub import hf_hub_download\n"
+                "import shutil\n"
+                "from pathlib import Path\n"
+                "m = Path('/content/MuseTalk/models')\n"
+                "def pull(repo, fname, dst):\n"
+                "    out = m / dst\n"
+                "    if out.exists() and out.stat().st_size > 1000: return\n"
+                "    p = hf_hub_download(repo_id=repo, filename=fname)\n"
+                "    out.parent.mkdir(parents=True, exist_ok=True)\n"
+                "    shutil.copyfile(p, out)\n"
+                "pull('TMElyralab/MuseTalk', 'musetalkV15/musetalk.json', 'musetalkV15/musetalk.json')\n"
+                "pull('TMElyralab/MuseTalk', 'musetalkV15/unet.pth', 'musetalkV15/unet.pth')\n"
+                "pull('stabilityai/sd-vae-ft-mse', 'config.json', 'sd-vae/config.json')\n"
+                "pull('stabilityai/sd-vae-ft-mse', 'diffusion_pytorch_model.bin', 'sd-vae/diffusion_pytorch_model.bin')\n"
+                "pull('openai/whisper-tiny', 'config.json', 'whisper/config.json')\n"
+                "pull('openai/whisper-tiny', 'pytorch_model.bin', 'whisper/pytorch_model.bin')\n"
+                "pull('openai/whisper-tiny', 'preprocessor_config.json', 'whisper/preprocessor_config.json')\n"
+                "pull('yzd-v/DWPose', 'dw-ll_ucoco_384.pth', 'dwpose/dw-ll_ucoco_384.pth')\n"
+                "pull('leonelhs/faceparser', '79999_iter.pth', 'face-parse-bisent/79999_iter.pth')\n"
+            )
+            subprocess.run([str(MUSETALK_PY), "-c", dl_py], check=True)
+            resnet_dst = models_dir / "face-parse-bisent" / "resnet18-5c106cde.pth"
+            if not resnet_dst.exists():
+                urllib.request.urlretrieve("https://download.pytorch.org/models/resnet18-5c106cde.pth", str(resnet_dst))
+
+            ready_flag.write_text("ok", encoding="utf-8")
+            return True
+        except Exception as e:
+            print("MuseTalk setup failed (falling back to audio dub):", e)
+            return False
+
+def run_musetalk_lipsync(job_id: str, video_path: Path, dub_vocals_wav: Path, mixed_audio: Path, job_dir: Path, out_mp4: Path) -> bool:
+    if count_face_frames(video_path) == 0:
+        print("No talking faces detected in sampled frames; skipping MuseTalk lip-sync.")
+        return False
+    if not ensure_musetalk_installed(job_id):
+        return False
+    try:
+        JOBS[job_id].update(stage="Syncing lips & facial expressions (MuseTalk v1.5 T4)...", progress_percent=91)
+        mt_work = job_dir / "musetalk_run"
+        mt_work.mkdir(exist_ok=True)
+        cfg_yaml = mt_work / "task.yaml"
+        res_dir = mt_work / "results"
+        res_dir.mkdir(exist_ok=True)
+        cfg_yaml.write_text(
+            f"task_0:\n  video_path: \"{video_path}\"\n  audio_path: \"{dub_vocals_wav}\"\n  bbox_shift: 0\n",
+            encoding="utf-8"
+        )
+        cmd = [
+            str(MUSETALK_PY), "-m", "scripts.inference",
+            "--inference_config", str(cfg_yaml),
+            "--result_dir", str(res_dir),
+            "--unet_model_path", "models/musetalkV15/unet.pth",
+            "--unet_config", "models/musetalkV15/musetalk.json",
+            "--version", "v15",
+            "--use_float16",
+            "--batch_size", "4"
+        ]
+        subprocess.run(cmd, cwd=str(MUSETALK_DIR), check=True)
+        generated = sorted(res_dir.rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not generated:
+            return False
+        synced_video = generated[0]
+        subprocess.run([
+            "ffmpeg", "-y", "-i", str(synced_video), "-i", str(mixed_audio),
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-shortest", str(out_mp4)
+        ], check=True)
+        return out_mp4.exists() and out_mp4.stat().st_size > 1000
+    except Exception as e:
+        print("MuseTalk lip-sync skipped (graceful fallback):", e)
+        return False
+
 def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm, segments, tuning, audio_fx, ref_wav_upload, driver_map):
     job_dir = WORK / job_id
     job_dir.mkdir(exist_ok=True)
     try:
-        JOBS[job_id].update(stage="Splitting dry actor vocals & BGM (Demucs)...", progress_percent=18)
+        JOBS[job_id].update(stage="Splitting dry actor vocals & BGM (Demucs)...", progress_percent=16)
         orig_wav = job_dir / "orig.wav"
         subprocess.run(["ffmpeg", "-y", "-i", str(video_path), "-vn", "-ac", "2", "-ar", "44100", str(orig_wav)], check=True)
         subprocess.run(["demucs", "-n", "htdemucs", "--two-stems=vocals", "-o", str(job_dir / "stems"), str(orig_wav)], check=True)
@@ -274,7 +441,7 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
         dry_vocals = stem_dir / "vocals.wav"
         bgm_stem = stem_dir / "no_vocals.wav"
 
-        JOBS[job_id].update(stage="Extracting speaker reference prints & Whisper transcripts...", progress_percent=34)
+        JOBS[job_id].update(stage="Extracting speaker voice prints & Whisper refs...", progress_percent=30)
         speaker_refs = build_speaker_refs(dry_vocals, segments, job_dir, ref_wav_upload)
         ref_texts = {k: transcribe_ref(v) for k, v in speaker_refs.items()}
 
@@ -288,7 +455,7 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
         for idx, seg in enumerate(segments):
             JOBS[job_id].update(
                 stage=f"1:1 Cloning cue {idx + 1}/{len(segments)} (ADR/IndicF5 + Seed-VC)...",
-                progress_percent=42 + int((idx / max(len(segments), 1)) * 40)
+                progress_percent=36 + int((idx / max(len(segments), 1)) * 40)
             )
             spk = seg.get("speaker_id", "Speaker 1")
             ref_file = speaker_refs.get(spk) or speaker_refs.get("__uploaded__") or next(iter(speaker_refs.values()))
@@ -298,18 +465,15 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
 
             cloned_wav = None
             if adr_driver and adr_driver.exists():
-                # Priority 1: Human Mic ADR Acting Guide -> Seed-VC (100% emotion + 1:1 actor voice!)
                 vc_out = job_dir / f"vc_adr_{idx}"
                 vc_out.mkdir(exist_ok=True)
                 cloned_wav = clone_with_seed_vc(adr_driver, ref_file, vc_out, steps, f0_cond)
             elif target_lang in INDIC_F5_LANGS:
-                # Priority 2: Native Telugu/Indic zero-shot clone (AI4Bharat/IndicF5, NO Edge-TTS!)
                 f5_out = job_dir / f"indicf5_{idx}.wav"
                 if try_indic_f5(seg["dubbed_text"], ref_file, ref_texts.get(ref_key, ""), f5_out):
                     cloned_wav = f5_out
 
             if cloned_wav is None:
-                # Priority 3: Last-resort fallback -> Edge-TTS -> Seed-VC
                 base_mp3 = job_dir / f"base_{idx}.mp3"
                 base_wav = job_dir / f"base_{idx}.wav"
                 asyncio.run(gen_edge_fallback(seg["dubbed_text"], pick_edge_voice(target_lang, spk), base_mp3))
@@ -322,10 +486,14 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
             seg_data = apply_word_envelope_and_timber(seg_data, sr, seg, tuning)
 
             win_samples = max(int(((seg["end_ms"] - seg["start_ms"]) / 1000.0) * sr), 1024)
-            if len(seg_data) > win_samples * 1.12:
+            if len(seg_data) > win_samples * 1.06:
                 stretch_rate = min(len(seg_data) / win_samples, 1.28)
                 seg_data = pyrb.time_stretch(seg_data, sr, stretch_rate)[:win_samples]
+            elif len(seg_data) < win_samples * 0.62 and len(seg_data) > int(0.4 * sr):
+                stretch_rate = max(len(seg_data) / (win_samples * 0.86), 0.86)
+                seg_data = pyrb.time_stretch(seg_data, sr, stretch_rate)[:win_samples]
 
+            seg_data = apply_edge_fade(seg_data, sr, fade_ms=16.0)
             start_idx = int((seg["start_ms"] / 1000.0) * sr)
             end_idx = min(start_idx + len(seg_data), len(master_dub))
             master_dub[start_idx:end_idx] += seg_data[:end_idx - start_idx]
@@ -336,25 +504,40 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
         fx_wav = job_dir / "dub_fx.wav"
         dub_for_mix = apply_audio_fx_ffmpeg(dub_wav, fx_wav, audio_fx)
 
-        JOBS[job_id].update(stage="Mixing studio BGM & lossless video remux...", progress_percent=88)
+        JOBS[job_id].update(stage="Adaptive BGM ducking & studio mix...", progress_percent=80)
         mixed_audio = job_dir / "final_mix.m4a"
         if preserve_bgm and bgm_stem.exists():
-            subprocess.run([
+            ducked = subprocess.run([
                 "ffmpeg", "-y", "-i", str(dub_for_mix), "-i", str(bgm_stem),
-                "-filter_complex", "[1:a]volume=0.45[bgm];[0:a][bgm]amix=inputs=2:duration=first:normalize=0",
+                "-filter_complex",
+                "[1:a]volume=0.58[bgm0];[bgm0][0:a]sidechaincompress=threshold=0.025:ratio=4.5:attack=35:release=260[bgmd];[0:a][bgmd]amix=inputs=2:duration=first:normalize=0",
                 "-c:a", "aac", "-b:a", "192k", str(mixed_audio)
-            ], check=True)
+            ])
+            if ducked.returncode != 0:
+                subprocess.run([
+                    "ffmpeg", "-y", "-i", str(dub_for_mix), "-i", str(bgm_stem),
+                    "-filter_complex", "[1:a]volume=0.45[bgm];[0:a][bgm]amix=inputs=2:duration=first:normalize=0",
+                    "-c:a", "aac", "-b:a", "192k", str(mixed_audio)
+                ], check=True)
         else:
             subprocess.run(["ffmpeg", "-y", "-i", str(dub_for_mix), "-c:a", "aac", "-b:a", "192k", str(mixed_audio)], check=True)
 
         final_mp4 = job_dir / "final_dubbed.mp4"
-        subprocess.run([
-            "ffmpeg", "-y", "-i", str(video_path), "-i", str(mixed_audio),
-            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-shortest", str(final_mp4)
-        ], check=True)
+        lip_synced_ok = False
+        if enable_lip_sync:
+            release_audio_gpu()
+            lip_synced_ok = run_musetalk_lipsync(job_id, video_path, dub_for_mix, mixed_audio, job_dir, final_mp4)
 
+        if not lip_synced_ok:
+            JOBS[job_id].update(stage="Final lossless video remux...", progress_percent=95)
+            subprocess.run([
+                "ffmpeg", "-y", "-i", str(video_path), "-i", str(mixed_audio),
+                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-shortest", str(final_mp4)
+            ], check=True)
+
+        done_msg = "Cinema 1:1 Dub + MuseTalk Lip-Sync Ready!" if lip_synced_ok else "Cinema 1:1 Cloned Dub Ready!"
         JOBS[job_id].update(
-            status="completed", stage="Cinema 1:1 Cloned Dub Ready!", progress_percent=100,
+            status="completed", stage=done_msg, progress_percent=100,
             result_video_url=f"/api/download/{job_id}"
         )
     except Exception as e:
@@ -363,7 +546,11 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
 @app.get("/health")
 def health():
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
-    return {"status": "ok", "gpu": gpu, "models": ["Demucs", "IndicF5 Native Telugu", "Seed-VC ADR Clone", "Whisper Ref Sync"]}
+    return {
+        "status": "ok",
+        "gpu": gpu,
+        "models": ["Demucs", "IndicF5 Native Telugu", "Seed-VC ADR Clone", "MuseTalk v1.5 Lip-Sync"]
+    }
 
 @app.post("/api/dub")
 async def submit_dub(
@@ -399,7 +586,7 @@ async def submit_dub(
     segments = json.loads(segments_json)
     tuning = json.loads(neural_tuning_json or "{}")
     audio_fx = json.loads(audio_fx_json or "{}")
-    JOBS[job_id] = {"job_id": job_id, "status": "running", "stage": "Queued on GPU (IndicF5 + Seed-VC)...", "progress_percent": 10}
+    JOBS[job_id] = {"job_id": job_id, "status": "running", "stage": "Queued on GPU (IndicF5 + Seed-VC + MuseTalk)...", "progress_percent": 10}
     threading.Thread(
         target=run_pipeline,
         args=(job_id, in_video, target_language, enable_lip_sync, preserve_bgm, segments, tuning, audio_fx, ref_path, driver_map),

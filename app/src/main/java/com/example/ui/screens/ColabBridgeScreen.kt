@@ -993,9 +993,9 @@ private fun ModelsAndOptionsTabContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Enable Lip-Sync Processing", style = MaterialTheme.typography.bodyMedium)
+                            Text("Enable Lip-Sync Processing (MuseTalk v1.5)", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "Strict FPS lock (never repeats frames)",
+                                "Free T4 GPU face-check + lip & expression sync (1st run auto-installs ~3m)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1035,12 +1035,12 @@ private fun ModelsAndOptionsTabContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Why Default Browser Tab?",
+                            text = "100% Free GPU Options (Colab T4 & Kaggle T4x2)",
                             style = MaterialTheme.typography.titleSmall
                         )
                     }
                     Text(
-                        text = "Google blocks Sign-In inside embedded Android WebViews for security. Launching Colab in your default browser tab keeps your Google login active and gives full T4 GPU access cleanly.",
+                        text = "Both Google Colab (free T4 15GB) and Kaggle Notebooks (free 30 hrs/week T4x2) run this exact single-cell script with zero paid plans. Launching in your browser tab keeps login active cleanly.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

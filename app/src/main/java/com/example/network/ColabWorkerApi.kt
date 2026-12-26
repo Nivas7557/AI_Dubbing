@@ -250,9 +250,19 @@ class ColabWorkerClient(private val context: Context) {
         )
 
         var resultUrl: String? = null
+        var consecutivePollErrors = 0
         while (resultUrl == null) {
             delay(2500L)
-            val status = api.getJobStatus(submitResp.jobId)
+            val status = try {
+                api.getJobStatus(submitResp.jobId).also { consecutivePollErrors = 0 }
+            } catch (e: Exception) {
+                consecutivePollErrors++
+                if (consecutivePollErrors >= 5) {
+                    throw IllegalStateException("Lost connection to GPU worker tunnel (${e.message ?: "timeout"}).")
+                }
+                onProgress("Waiting for GPU worker (reconnecting ${consecutivePollErrors}/5)...", 85)
+                continue
+            }
             onProgress(
                 status.stage.ifBlank { "Processing on Colab GPU..." },
                 status.progressPercent.coerceIn(10, 94)

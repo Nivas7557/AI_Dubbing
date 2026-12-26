@@ -50,21 +50,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-
-            if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = firebaseApp.persistenceKey
-                val prefs = appContext.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
-                )
-                // Synchronous commit ensures the debug token is written before the provider reads it.
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
-                    .commit()
-                Log.d(TAG, "App Check debug secret configured successfully.")
-            } else {
-                Log.w(TAG, "No debug token found in Intent extra; using persisted/generated debug secret.")
-            }
+            ensureStableDebugSecret(appContext, firebaseApp, debugToken)
 
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
@@ -92,7 +78,60 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 }
 
 private var lastRateLimitAtMs: Long = 0L
+private var rotatedThisSession: Boolean = false
 private const val RATE_LIMIT_COOLDOWN_MS = 45_000L
+
+// Snapshot of the active local Firebase project & debug token state for proactive UI display.
+data class DebugTokenSnapshot(
+    val projectId: String,
+    val packageName: String,
+    val token: String?,
+    val needsRestart: Boolean
+)
+
+// Ensures a trimmed debug secret is synchronously saved before DebugAppCheckProvider reads it.
+private fun ensureStableDebugSecret(appContext: Context, firebaseApp: FirebaseApp, intentToken: String?) {
+    val prefs = appContext.getSharedPreferences(
+        "$DEBUG_STORE_PREFIX${firebaseApp.persistenceKey}",
+        Context.MODE_PRIVATE
+    )
+    val cleanIntent = intentToken?.trim()?.takeIf { it.isNotEmpty() }
+    val existing = prefs.getString(DEBUG_SECRET_KEY, null)?.trim()?.takeIf { it.isNotEmpty() }
+    when {
+        cleanIntent != null -> {
+            prefs.edit().putString(DEBUG_SECRET_KEY, cleanIntent).commit()
+            Log.d(TAG, "App Check debug secret loaded from Intent extra.")
+        }
+        existing == null -> {
+            val generated = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString(DEBUG_SECRET_KEY, generated).commit()
+            Log.i(TAG, "Pre-seeded persistent App Check debug secret for project=${firebaseApp.options.projectId}")
+        }
+        else -> {
+            Log.d(TAG, "Reusing persisted App Check debug secret for project=${firebaseApp.options.projectId}")
+        }
+    }
+}
+
+// Returns the active project ID, local debug secret (in debug builds), and restart requirement.
+fun getDebugTokenSnapshot(context: Context): DebugTokenSnapshot {
+    val appContext = context.applicationContext
+    val app = runCatching {
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
+        } else {
+            FirebaseApp.getInstance()
+        }
+    }.getOrNull()
+    val projectId = app?.options?.projectId ?: "ai-dubbing-a94f7"
+    val token = if (BuildConfig.DEBUG && app != null) readLocalDebugSecret(appContext, app) else null
+    return DebugTokenSnapshot(
+        projectId = projectId,
+        packageName = appContext.packageName,
+        token = token,
+        needsRestart = rotatedThisSession
+    )
+}
 
 // Pre-flight guard verifying App Check returns a valid token before invoking Firebase AI Logic.
 suspend fun verifyAppCheckBeforeAiCall(context: Context) {
@@ -108,21 +147,27 @@ suspend fun verifyAppCheckBeforeAiCall(context: Context) {
     val projectId = app.options.projectId ?: "ai-dubbing-a94f7"
     val localSecret = if (BuildConfig.DEBUG) readLocalDebugSecret(appContext, app) else null
 
+    if (BuildConfig.DEBUG && rotatedThisSession) {
+        throw AppCheckSetupException(
+            message = "You rotated the Debug Token in this session. Add it to Firebase Console ($projectId -> App Check -> Apps -> ${appContext.packageName} -> Manage debug tokens), then force-close and reopen VoxDub once so Firebase activates it.",
+            debugToken = localSecret,
+            firebaseProjectId = projectId
+        )
+    }
+
     // Avoid hammering Firebase's debug token endpoint while a rate-limit window is active.
     val elapsedSinceLimit = System.currentTimeMillis() - lastRateLimitAtMs
     if (BuildConfig.DEBUG && lastRateLimitAtMs > 0L && elapsedSinceLimit < RATE_LIMIT_COOLDOWN_MS) {
         val waitSec = ((RATE_LIMIT_COOLDOWN_MS - elapsedSinceLimit) / 1000L).coerceAtLeast(1L)
         throw AppCheckSetupException(
-            message = "Firebase App Check is cooling down after 'Too many attempts.' (wait ~${waitSec}s). " +
-                "Verify this token is added under project '$projectId' -> App Check -> Apps -> ${appContext.packageName} -> Manage debug tokens, " +
-                "or tap 'Reset Token' to generate a fresh UUID.",
+            message = "Cooling down after 'Too many attempts.' (wait ~${waitSec}s). " +
+                "Or switch to Free Offline / Free GPU mode with zero App Check needed.",
             debugToken = localSecret,
             firebaseProjectId = projectId
         )
     }
 
     val appCheck = FirebaseAppCheck.getInstance(app)
-    // Only ONE token request per attempt (never forceRefresh twice back-to-back!).
     val result = fetchTokenOnce(appCheck, forceRefresh = false)
     if (result.isSuccess) {
         lastRateLimitAtMs = 0L
@@ -140,12 +185,9 @@ suspend fun verifyAppCheckBeforeAiCall(context: Context) {
     if (BuildConfig.DEBUG) {
         val latestSecret = readLocalDebugSecret(appContext, app)
         val guidance = if (isRateLimited) {
-            "Firebase App Check rate-limited this token ('Too many attempts.') on project '$projectId'. " +
-                "Wait ~15 min or tap 'Reset Token' below and register the new token under " +
-                "Firebase Console ($projectId) -> App Check -> Apps -> ${appContext.packageName} -> Manage debug tokens."
+            "Firebase rate-limited this token ('Too many attempts.') on '$projectId'. Wait ~15 min, generate a new token, or use Free Offline / Free GPU mode right now."
         } else {
-            "App Check blocked this debug build on project '$projectId' ($rawReason). " +
-                "Copy the Debug Token below and add it in Firebase Console ($projectId) -> App Check -> Apps -> ${appContext.packageName} -> Manage debug tokens."
+            "Firebase rejected this debug token on '$projectId' ($rawReason). Register the exact token below in Firebase Console, then force-close & reopen VoxDub."
         }
         throw AppCheckSetupException(
             message = guidance,
@@ -200,6 +242,7 @@ fun rotateLocalDebugSecret(context: Context): String? {
             .putString(DEBUG_SECRET_KEY, newToken)
             .commit()
         lastRateLimitAtMs = 0L
+        rotatedThisSession = true
         Log.i(TAG, "Rotated App Check debug secret for project=${app.options.projectId}")
         newToken
     }.getOrNull()
@@ -212,6 +255,6 @@ fun readLocalDebugSecret(context: Context, app: FirebaseApp = FirebaseApp.getIns
             "$DEBUG_STORE_PREFIX${app.persistenceKey}",
             Context.MODE_PRIVATE
         )
-        prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
+        prefs.getString(DEBUG_SECRET_KEY, null)?.trim()?.takeIf { it.isNotBlank() }
     }.getOrNull()
 }

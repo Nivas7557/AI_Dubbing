@@ -1,8 +1,12 @@
 // File: DubConsoleScreen.kt
-// Purpose: Project setup & synthesis screen with Option 1 vs Option 2 engine selector,
-// actor voice sample extractor, language chips, Gemini script analyzer, and cue editor.
+// Purpose: Freshly redesigned studio console with 3 clash-free workflows (Free Offline,
+// Free GPU Lip-Sync, Cloud Gemini AI), zero-clipping App Check recovery card, and sticky action bar.
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,11 +34,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
-import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -43,39 +47,44 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.ai.getDebugTokenSnapshot
 import com.example.domain.model.DubEngineMode
 import com.example.domain.model.DubLanguage
 import com.example.domain.model.ProjectStatus
-import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.formatTimestampMs
 import com.example.ui.components.AdvancedModulationPanel
+import com.example.ui.components.AppCheckRecoveryCard
+import com.example.ui.components.ConsoleAudioHeroCard
+import com.example.ui.components.ConsoleWorkflow
+import com.example.ui.components.ConsoleWorkflowSelector
 import com.example.ui.components.DialogueCueCard
 import com.example.ui.components.QuotaLimitBannerCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VoicePersonaDropdownPicker
+import com.example.ui.theme.StudioIcons
 import com.example.ui.viewmodel.DubProjectViewModel
 import com.example.ui.viewmodel.PipelineUiState
 import kotlinx.coroutines.launch
@@ -92,6 +101,7 @@ fun DubConsoleScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
     val project by viewModel.project.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -101,13 +111,69 @@ fun DubConsoleScreen(
     val adrGuideFiles by viewModel.adrGuideFiles.collectAsStateWithLifecycle()
     val recordingAdrSegmentId by viewModel.recordingAdrSegmentId.collectAsStateWithLifecycle()
     val actorSamplePath by viewModel.actorSamplePath.collectAsStateWithLifecycle()
+    val studioNotice by viewModel.studioNotice.collectAsStateWithLifecycle()
+
+    LaunchedEffect(studioNotice) {
+        val note = studioNotice ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(note)
+        viewModel.clearStudioNotice()
+    }
 
     val currentProject = project ?: return
     val targetLanguage = DubLanguage.fromCodeOrName(currentProject.targetLanguageCode)
-    val selectedMode = runCatching { DubEngineMode.valueOf(currentProject.engineMode) }
+    val savedEngineMode = runCatching { DubEngineMode.valueOf(currentProject.engineMode) }
         .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
     val status = runCatching { ProjectStatus.valueOf(currentProject.status) }
         .getOrDefault(ProjectStatus.DRAFT)
+
+    val initialWorkflow = when {
+        savedEngineMode == DubEngineMode.COLAB_GPU_PRO -> ConsoleWorkflow.FREE_GPU
+        settings.preferBuiltInMinorEngine -> ConsoleWorkflow.FREE_OFFLINE
+        else -> ConsoleWorkflow.CLOUD_GEMINI
+    }
+    var activeWorkflow by rememberSaveable { mutableStateOf(initialWorkflow) }
+    var tokenRefreshTick by remember { mutableStateOf(0) }
+    val tokenSnapshot = remember(tokenRefreshTick, pipelineState) {
+        getDebugTokenSnapshot(context)
+    }
+
+    val isBusy = pipelineState is PipelineUiState.Working
+    val gpuLinked = settings.colabServerUrl.isNotBlank()
+
+    val copyToClipboard: (String, String) -> Unit = { value, snack ->
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Firebase Debug Token", value))
+        scope.launch { snackbarHostState.showSnackbar(snack) }
+    }
+
+    val selectWorkflow: (ConsoleWorkflow) -> Unit = { flow ->
+        activeWorkflow = flow
+        when (flow) {
+            ConsoleWorkflow.FREE_OFFLINE -> {
+                viewModel.updateEngineMode(DubEngineMode.ON_DEVICE_GEMINI)
+                viewModel.updatePreferBuiltInMinorEngine(true)
+            }
+            ConsoleWorkflow.FREE_GPU -> {
+                viewModel.updateEngineMode(DubEngineMode.COLAB_GPU_PRO)
+            }
+            ConsoleWorkflow.CLOUD_GEMINI -> {
+                viewModel.updateEngineMode(DubEngineMode.ON_DEVICE_GEMINI)
+                viewModel.updatePreferBuiltInMinorEngine(false)
+            }
+        }
+    }
+
+    val triggerOfflineAction: () -> Unit = {
+        if (segments.isNotEmpty()) {
+            viewModel.synthesizeDubTrack(
+                mode = DubEngineMode.ON_DEVICE_GEMINI,
+                useOfflineFallback = true,
+                onReady = onOpenPlayerLab
+            )
+        } else {
+            viewModel.buildOfflineAcousticCues(targetLanguage)
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -119,10 +185,12 @@ fun DubConsoleScreen(
                     Column {
                         Text(
                             text = currentProject.title,
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${currentProject.width}x${currentProject.height} • ${currentProject.fps.toInt()} FPS • ${formatTimestampMs(currentProject.durationMs)} • V${BuildConfig.VERSION_NAME}",
+                            text = "${currentProject.width}x${currentProject.height} • ${currentProject.fps.toInt()} FPS • V${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -144,8 +212,7 @@ fun DubConsoleScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Open Studio Settings & Models",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            contentDescription = "Open Studio Settings & Models"
                         )
                     }
                 },
@@ -167,7 +234,7 @@ fun DubConsoleScreen(
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    if (status == ProjectStatus.READY) {
+                    if (status == ProjectStatus.READY || segments.isNotEmpty()) {
                         OutlinedButton(
                             onClick = onOpenPlayerLab,
                             shape = RoundedCornerShape(14.dp),
@@ -178,15 +245,30 @@ fun DubConsoleScreen(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Player Lab")
+                            Text("Player Lab", maxLines = 1)
                         }
                     }
 
                     Button(
                         onClick = {
-                            viewModel.synthesizeDubTrack(selectedMode, onReady = onOpenPlayerLab)
+                            when (activeWorkflow) {
+                                ConsoleWorkflow.FREE_OFFLINE -> viewModel.synthesizeDubTrack(
+                                    mode = DubEngineMode.ON_DEVICE_GEMINI,
+                                    useOfflineFallback = true,
+                                    onReady = onOpenPlayerLab
+                                )
+                                ConsoleWorkflow.FREE_GPU -> viewModel.synthesizeDubTrack(
+                                    mode = DubEngineMode.COLAB_GPU_PRO,
+                                    onReady = onOpenPlayerLab
+                                )
+                                ConsoleWorkflow.CLOUD_GEMINI -> viewModel.synthesizeDubTrack(
+                                    mode = DubEngineMode.ON_DEVICE_GEMINI,
+                                    useOfflineFallback = false,
+                                    onReady = onOpenPlayerLab
+                                )
+                            }
                         },
-                        enabled = segments.isNotEmpty() && pipelineState !is PipelineUiState.Working,
+                        enabled = segments.isNotEmpty() && !isBusy,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1.3f)
@@ -196,11 +278,13 @@ fun DubConsoleScreen(
                         Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            if (selectedMode == DubEngineMode.COLAB_GPU_PRO) {
-                                "Run Colab Dub"
-                            } else {
-                                "Synthesize & Play"
-                            }
+                            text = when (activeWorkflow) {
+                                ConsoleWorkflow.FREE_OFFLINE -> "Bake Offline"
+                                ConsoleWorkflow.FREE_GPU -> "Run Free GPU"
+                                ConsoleWorkflow.CLOUD_GEMINI -> "Synthesize & Play"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -220,79 +304,26 @@ fun DubConsoleScreen(
                     .fillMaxSize()
                     .widthIn(max = 640.dp)
             ) {
-                // Interactive 4-Step Studio Progress Strip
                 item {
-                    val stepDone1 = true
-                    val stepDone2 = true
-                    val stepDone3 = segments.isNotEmpty()
-                    val stepDone4 = status == ProjectStatus.READY
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        ConsoleStepPill("1. Audio Ready", stepDone1)
-                        ConsoleStepPill("2. ${targetLanguage.displayName}", stepDone2)
-                        ConsoleStepPill("3. ${segments.size} Cues", stepDone3)
-                        ConsoleStepPill("4. Dub Mix", stepDone4)
-                    }
+                    ConsoleAudioHeroCard(
+                        pitchHz = currentProject.detectedPitchHz.toInt(),
+                        fps = currentProject.fps.toInt(),
+                        durationLabel = formatTimestampMs(currentProject.durationMs),
+                        sourceLang = currentProject.sourceLanguage,
+                        targetLang = targetLanguage.displayName,
+                        voiceSummary = currentProject.voiceProfileSummary,
+                        cueCount = segments.size,
+                        isReady = status == ProjectStatus.READY
+                    )
                 }
 
-                // Acoustic Speaker Profile Card
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(14.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Extracted Audio Profile",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text(
-                                        text = "${currentProject.detectedPitchHz.toInt()} Hz • ${currentProject.fps.toInt()} FPS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = currentProject.voiceProfileSummary.ifBlank {
-                                    "Baseline pitch ~${currentProject.detectedPitchHz.toInt()} Hz"
-                                },
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                text = "Audio-first VAD locks translated dialogue onto real speech bursts & pauses (${currentProject.sourceLanguage} -> ${targetLanguage.displayName}).",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                // Target Language Chips
+                // Target Language selector
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Target Dubbing Language",
-                            style = MaterialTheme.typography.titleMedium
+                            text = "Target Language",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -314,191 +345,171 @@ fun DubConsoleScreen(
                     }
                 }
 
-                // Dubbing Engine Selection (Dual-Mode Connector)
+                // Unified 3-lane workflow cards
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Dubbing Engine Mode", style = MaterialTheme.typography.titleMedium)
-                            if (settings.colabServerUrl.isBlank()) {
-                                OutlinedButton(
-                                    onClick = onOpenColabBridge,
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(StudioIcons.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Link Free GPU", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
+                    ConsoleWorkflowSelector(
+                        selected = activeWorkflow,
+                        gpuLinked = gpuLinked,
+                        onSelect = selectWorkflow
+                    )
+                }
 
-                        DubEngineMode.entries.forEach { mode ->
-                            val isSelected = selectedMode == mode
-                            Card(
-                                onClick = { viewModel.updateEngineMode(mode) },
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isSelected) {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                    }
-                                ),
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("engine_mode_${mode.name}")
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
+                // Workflow-specific primary control card (no more clash between Offline switch & Gemini button!)
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(14.dp)
+                        ) {
+                            when (activeWorkflow) {
+                                ConsoleWorkflow.FREE_OFFLINE -> {
                                     Text(
-                                        text = mode.displayName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        text = "Phone Offline Engine (Zero API • Zero App Check)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = mode.subtitle,
+                                        text = "Extracts exact speech timing bursts from audio locally. Edit lines or record Mic ADR, then bake with ONNX / Minor TTS.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-                            }
-                        }
-
-                        if (selectedMode == DubEngineMode.ON_DEVICE_GEMINI) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            VoicePersonaDropdownPicker(
-                                selectedVoice = selectedVoicePersona,
-                                onSelectVoice = viewModel::selectVoicePersona,
-                                label = "Studio Voice Cast (Option 1 • Gemini Neural TTS)",
-                                autoLabel = "Auto Match (Gender & Pitch)",
-                                testTagPrefix = "console_voice"
-                            )
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Use Zero-Quota Offline Engine",
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
-                                        Text(
-                                            text = "Runs local ONNX Brain / Minor TTS (0 API quota)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Switch(
-                                        checked = settings.preferBuiltInMinorEngine,
-                                        onCheckedChange = viewModel::updatePreferBuiltInMinorEngine,
-                                        modifier = Modifier.testTag("console_switch_offline_engine")
-                                    )
-                                }
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Tip: Batches up to 6 cues per call, or tap 'Mic ADR' below for 0-quota human voice.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedButton(
-                                    onClick = onOpenSettings,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("console_open_models_button")
-                                ) {
-                                    Icon(StudioIcons.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Models")
-                                }
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(12.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
+                                    Button(
+                                        onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
+                                        enabled = !isBusy,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("build_offline_cues_button")
                                     ) {
+                                        Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = if (actorSamplePath != null) {
-                                                "Actor Voice Reference Sample Ready (8s WAV)"
-                                            } else {
-                                                "Step 2: Auto-Extract Actor Voice Sample"
-                                            },
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.weight(1f)
+                                            text = if (segments.isEmpty()) "Auto-Detect Cues Offline" else "Re-Scan Audio Cues Offline",
+                                            maxLines = 1
                                         )
-                                        if (settings.colabServerUrl.isNotBlank()) {
-                                            Surface(
-                                                color = MaterialTheme.colorScheme.primaryContainer,
-                                                shape = RoundedCornerShape(50)
-                                            ) {
-                                                Text(
-                                                    text = "GPU Linked",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
                                     }
+                                    OutlinedButton(
+                                        onClick = onOpenSettings,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("console_open_models_button")
+                                    ) {
+                                        Icon(StudioIcons.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Manage Offline ONNX Models")
+                                    }
+                                }
+
+                                ConsoleWorkflow.FREE_GPU -> {
                                     Text(
-                                        text = "IndicF5 + Seed-VC clones the original actor 1:1 from this clean vocal print (no robotic Edge-TTS). Optionally record 'Mic ADR' on cues below to transfer your exact Navarasa emotion!",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = if (actorSamplePath != null) {
+                                            "Actor Sample Ready • Free GPU Lip-Sync"
+                                        } else {
+                                            "Colab T4 / Kaggle T4x2 Free GPU Pipeline"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Demucs BGM ducking + AI4Bharat IndicF5 Telugu clone + Seed-VC emotion transfer + MuseTalk v1.5 visual lip-sync.",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         FilledTonalButton(
                                             onClick = { viewModel.extractActorReferenceSample() },
-                                            enabled = pipelineState !is PipelineUiState.Working,
+                                            enabled = !isBusy,
+                                            shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(48.dp)
                                                 .testTag("extract_actor_sample_button")
                                         ) {
-                                            Text(if (actorSamplePath != null) "Re-Extract Sample" else "Extract Voice Sample")
+                                            Text(
+                                                text = if (actorSamplePath != null) "Re-Extract" else "Extract Sample",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                        OutlinedButton(
+                                        Button(
                                             onClick = onOpenColabBridge,
-                                            modifier = Modifier.height(48.dp)
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("open_gpu_bridge_button")
                                         ) {
-                                            Text(if (settings.colabServerUrl.isNotBlank()) "GPU Ready" else "GPU Bridge")
+                                            Text(
+                                                text = if (gpuLinked) "GPU Linked" else "Link Free GPU",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
+                                        enabled = !isBusy,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("build_offline_cues_button")
+                                    ) {
+                                        Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Auto-Detect Cues Offline (0 Quota)", maxLines = 1)
+                                    }
+                                }
+
+                                ConsoleWorkflow.CLOUD_GEMINI -> {
+                                    VoicePersonaDropdownPicker(
+                                        selectedVoice = selectedVoicePersona,
+                                        onSelectVoice = viewModel::selectVoicePersona,
+                                        label = "Gemini Neural Voice Cast",
+                                        autoLabel = "Auto Match (Gender & Pitch)",
+                                        testTagPrefix = "console_voice"
+                                    )
+                                    Button(
+                                        onClick = { viewModel.analyzeWithGemini(targetLanguage) },
+                                        enabled = !isBusy,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("analyze_dub_button")
+                                    ) {
+                                        Icon(StudioIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (segments.isEmpty()) {
+                                                "Analyze Script & Emotions (Gemini)"
+                                            } else {
+                                                "Re-Analyze (${targetLanguage.displayName})"
+                                            },
+                                            maxLines = 1
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
+                                        enabled = !isBusy,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("build_offline_cues_button")
+                                    ) {
+                                        Text("Skip Gemini • Use Offline Cues (0 Quota)", maxLines = 1)
                                     }
                                 }
                             }
@@ -506,54 +517,14 @@ fun DubConsoleScreen(
                     }
                 }
 
-                // Step 1 CTA: Gemini Lip-Timed Script & Emotion Extraction (+ zero-quota offline cue option)
+                // Live progress card
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { viewModel.analyzeWithGemini(targetLanguage) },
-                            enabled = pipelineState !is PipelineUiState.Working,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("analyze_dub_button")
-                        ) {
-                            Icon(StudioIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                if (segments.isEmpty()) {
-                                    "Analyze Emotions & Lip-Timed Script (Gemini)"
-                                } else {
-                                    "Re-Analyze with Gemini (${targetLanguage.displayName})"
-                                }
-                            )
-                        }
-
-                        if (segments.isEmpty() || settings.preferBuiltInMinorEngine) {
-                            OutlinedButton(
-                                onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
-                                enabled = pipelineState !is PipelineUiState.Working,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("build_offline_cues_button")
-                            ) {
-                                Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Auto-Detect Cues Offline (0 Quota)", maxLines = 1)
-                            }
-                        }
-                    }
-                }
-
-                // Live Progress or Transparent Error State
-                if (pipelineState is PipelineUiState.Working) {
-                    val working = pipelineState as PipelineUiState.Working
-                    item {
+                    AnimatedVisibility(visible = pipelineState is PipelineUiState.Working) {
+                        val working = pipelineState as? PipelineUiState.Working ?: return@AnimatedVisibility
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                            shape = MaterialTheme.shapes.medium
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -567,13 +538,17 @@ fun DubConsoleScreen(
                             }
                         }
                     }
-                } else if (pipelineState is PipelineUiState.Error) {
+                }
+
+                // Error / Quota / App Check recovery card (zero horizontal clipping!)
+                if (pipelineState is PipelineUiState.Error) {
                     val err = pipelineState as PipelineUiState.Error
                     item {
-                        if (err.quotaInfo != null) {
-                            QuotaLimitBannerCard(
+                        when {
+                            err.quotaInfo != null -> QuotaLimitBannerCard(
                                 quotaInfo = err.quotaInfo,
                                 onRetryOfflineTts = {
+                                    selectWorkflow(ConsoleWorkflow.FREE_OFFLINE)
                                     viewModel.synthesizeDubTrack(
                                         mode = DubEngineMode.ON_DEVICE_GEMINI,
                                         useOfflineFallback = true,
@@ -581,166 +556,134 @@ fun DubConsoleScreen(
                                     )
                                 },
                                 onSwitchToGpuMode = {
-                                    viewModel.updateEngineMode(DubEngineMode.COLAB_GPU_PRO)
+                                    selectWorkflow(ConsoleWorkflow.FREE_GPU)
                                     viewModel.dismissPipelineError()
                                     onOpenColabBridge()
                                 },
                                 onDismiss = { viewModel.dismissPipelineError() }
                             )
-                        } else {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(14.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = StudioIcons.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+
+                            !err.debugToken.isNullOrBlank() -> AppCheckRecoveryCard(
+                                title = "Gemini Blocked by App Check (Debug Build)",
+                                message = err.message,
+                                projectId = err.firebaseProjectId ?: tokenSnapshot.projectId,
+                                debugToken = err.debugToken,
+                                needsRestart = tokenSnapshot.needsRestart,
+                                hasSegments = segments.isNotEmpty(),
+                                onCopyToken = {
+                                    copyToClipboard(
+                                        err.debugToken,
+                                        "Token copied! Paste in ${err.firebaseProjectId ?: tokenSnapshot.projectId} -> App Check -> Manage debug tokens."
                                     )
+                                },
+                                onResetToken = {
+                                    viewModel.resetAppCheckDebugToken { newToken ->
+                                        tokenRefreshTick++
+                                        copyToClipboard(
+                                            newToken,
+                                            "New token copied! Add it to App Check, then force-close & reopen VoxDub."
+                                        )
+                                    }
+                                },
+                                onGoOffline = {
+                                    selectWorkflow(ConsoleWorkflow.FREE_OFFLINE)
+                                    viewModel.dismissPipelineError()
+                                    triggerOfflineAction()
+                                },
+                                onOpenGpuBridge = {
+                                    selectWorkflow(ConsoleWorkflow.FREE_GPU)
+                                    viewModel.dismissPipelineError()
+                                    onOpenColabBridge()
+                                },
+                                onDismiss = { viewModel.dismissPipelineError() }
+                            )
+
+                            else -> Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(14.dp)
+                                ) {
                                     Text(
                                         text = err.message,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
-                                }
-
-                                if (!err.debugToken.isNullOrBlank()) {
-                                    if (!err.firebaseProjectId.isNullOrBlank()) {
-                                        Text(
-                                            text = "Active APK Firebase Project: ${err.firebaseProjectId}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
-                                        )
-                                    }
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                                    OutlinedButton(
+                                        onClick = { viewModel.dismissPipelineError() },
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.height(48.dp)
                                     ) {
-                                        Text(
-                                            text = err.debugToken,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(10.dp)
-                                        )
-                                    }
-
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.horizontalScroll(rememberScrollState())
-                                    ) {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                clipboard.setPrimaryClip(
-                                                    ClipData.newPlainText("Firebase Debug Token", err.debugToken)
-                                                )
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar("Debug Token copied! Register in ${err.firebaseProjectId ?: "Firebase"} -> App Check.")
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .testTag("copy_appcheck_token_button")
-                                        ) {
-                                            Icon(StudioIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Copy Token")
-                                        }
-
-                                        OutlinedButton(
-                                            onClick = {
-                                                viewModel.resetAppCheckDebugToken { newToken ->
-                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                    clipboard.setPrimaryClip(
-                                                        ClipData.newPlainText("Firebase Debug Token", newToken)
-                                                    )
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar("New token generated & copied! Add it to App Check & restart app.")
-                                                    }
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .testTag("reset_appcheck_token_button")
-                                        ) {
-                                            Icon(StudioIcons.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Reset Token")
-                                        }
-
-                                        if (segments.isNotEmpty()) {
-                                            Button(
-                                                onClick = {
-                                                    viewModel.synthesizeDubTrack(
-                                                        mode = DubEngineMode.ON_DEVICE_GEMINI,
-                                                        useOfflineFallback = true,
-                                                        onReady = onOpenPlayerLab
-                                                    )
-                                                },
-                                                modifier = Modifier
-                                                    .height(48.dp)
-                                                    .testTag("appcheck_offline_fallback_button")
-                                            ) {
-                                                Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Dub Offline")
-                                            }
-                                        } else {
-                                            Button(
-                                                onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
-                                                modifier = Modifier
-                                                    .height(48.dp)
-                                                    .testTag("appcheck_offline_cues_button")
-                                            ) {
-                                                Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Offline Cues")
-                                            }
-                                        }
-
-                                        OutlinedButton(
-                                            onClick = onOpenColabBridge,
-                                            modifier = Modifier.height(48.dp)
-                                        ) {
-                                            Icon(StudioIcons.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Colab GPU")
-                                        }
+                                        Text("Dismiss")
                                     }
                                 }
                             }
                         }
-                        }
                     }
                 }
 
-                // Advanced Continuous Voice Modulation Rack (for dialogue synthesis tuning)
+                // Proactive Debug Token helper card ONLY when Gemini AI mode is selected in Debug builds
+                if (BuildConfig.DEBUG && activeWorkflow == ConsoleWorkflow.CLOUD_GEMINI &&
+                    pipelineState !is PipelineUiState.Error && !tokenSnapshot.token.isNullOrBlank()
+                ) {
+                    item {
+                        AppCheckRecoveryCard(
+                            title = "Debug Token Helper (Optional Setup)",
+                            message = "Register this token once under Firebase Console -> ${tokenSnapshot.projectId} -> App Check -> Apps -> ${tokenSnapshot.packageName} -> Manage debug tokens.",
+                            projectId = tokenSnapshot.projectId,
+                            debugToken = tokenSnapshot.token,
+                            needsRestart = tokenSnapshot.needsRestart,
+                            hasSegments = segments.isNotEmpty(),
+                            onCopyToken = {
+                                copyToClipboard(
+                                    tokenSnapshot.token,
+                                    "Copied! Paste in ${tokenSnapshot.projectId} -> App Check."
+                                )
+                            },
+                            onResetToken = {
+                                viewModel.resetAppCheckDebugToken { newToken ->
+                                    tokenRefreshTick++
+                                    copyToClipboard(
+                                        newToken,
+                                        "New token copied! Add it to App Check & restart VoxDub."
+                                    )
+                                }
+                            },
+                            onGoOffline = {
+                                selectWorkflow(ConsoleWorkflow.FREE_OFFLINE)
+                                triggerOfflineAction()
+                            },
+                            onOpenGpuBridge = {
+                                selectWorkflow(ConsoleWorkflow.FREE_GPU)
+                                onOpenColabBridge()
+                            }
+                        )
+                    }
+                }
+
+                // Voice Modulation Sliders
                 item {
                     AdvancedModulationPanel(
                         profile = modulationProfile,
                         onUpdateProfile = viewModel::updateModulationProfile,
                         title = "Voice Modulation Sliders",
-                        subtitle = "Pitch (st), speed, mood, energy, formant & vibrato before synthesizing",
+                        subtitle = "Pitch (st), speed, mood, energy, formant & vibrato",
                         initiallyExpanded = false,
-                        isBusy = pipelineState is PipelineUiState.Working
+                        isBusy = isBusy
                     )
                 }
 
-                // Editable Lip-Timed Dialogue Timeline
+                // Editable Dialogue Timeline
                 if (segments.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Lip-Timed Dialogue Timeline (${segments.size} cues)",
-                            style = MaterialTheme.typography.titleMedium
+                            text = "Dialogue Timeline (${segments.size} cues)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                     items(segments, key = { it.id }) { segment ->
@@ -757,24 +700,5 @@ fun DubConsoleScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ConsoleStepPill(label: String, active: Boolean) {
-    Surface(
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            1.dp,
-            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        shape = RoundedCornerShape(50)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        )
     }
 }

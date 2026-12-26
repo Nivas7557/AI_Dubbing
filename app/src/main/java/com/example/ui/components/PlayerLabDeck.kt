@@ -417,8 +417,8 @@ fun OpenSourceOfflineModelsCard(
                 note = "Verified one-time HuggingFace downloads (31–63 MB) with zero API limits."
             )
             OfflineModelRow(
-                name = "AI4Bharat IndicF5 (MIT)",
-                note = "Best for Telugu 1:1 zero-shot cloning from 3–10s sample. Active in Option 2 GPU worker."
+                name = "AI4Bharat IndicF5 + Seed-VC + MuseTalk v1.5 (Option 2 Free GPU)",
+                note = "Native Telugu cloning + 1:1 emotion transfer + T4 visual lip & expression sync."
             )
             OfflineModelRow(
                 name = "Custom AI Engine (One-Time URL / File)",
