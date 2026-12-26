@@ -171,7 +171,11 @@ class VoxDubPlayerController(
         if (hasDubAudio) {
             videoPlayer.volume = if (isDub) bgmBalance else 1.0f
             dubAudioPlayer.volume = if (isDub) 1.0f else 0.0f
-            dubAudioPlayer.playbackParameters = PlaybackParameters(1.0f, livePitch)
+            dubAudioPlayer.playbackParameters = if (abs(livePitch - 1.0f) < 0.02f) {
+                PlaybackParameters.DEFAULT
+            } else {
+                PlaybackParameters(1.0f, livePitch)
+            }
         } else {
             videoPlayer.volume = 1.0f
         }

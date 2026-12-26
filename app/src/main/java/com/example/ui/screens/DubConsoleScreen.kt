@@ -66,6 +66,7 @@ import com.example.BuildConfig
 import com.example.domain.model.DubEngineMode
 import com.example.domain.model.DubLanguage
 import com.example.domain.model.ProjectStatus
+import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.formatTimestampMs
 import com.example.ui.components.DialogueCueCard
 import com.example.ui.components.StatusPill
@@ -88,6 +89,7 @@ fun DubConsoleScreen(
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val pipelineState by viewModel.pipelineState.collectAsStateWithLifecycle()
+    val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
 
     val currentProject = project ?: return
     val targetLanguage = DubLanguage.fromCodeOrName(currentProject.targetLanguageCode)
@@ -311,6 +313,45 @@ fun DubConsoleScreen(
                                         text = mode.subtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        if (selectedMode == DubEngineMode.ON_DEVICE_GEMINI) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Studio Voice Cast (Gemini Neural TTS)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Built-in matches natural studio actors (${selectedVoicePersona.toneLabel}). For 1:1 exact voice cloning, link Free Colab GPU.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            ) {
+                                StudioVoicePersona.entries.forEach { persona ->
+                                    FilterChip(
+                                        selected = selectedVoicePersona == persona,
+                                        onClick = { viewModel.selectVoicePersona(persona) },
+                                        label = {
+                                            Text(
+                                                if (persona == StudioVoicePersona.AUTO) {
+                                                    "Auto Match"
+                                                } else {
+                                                    "${persona.displayName} • ${persona.toneLabel}"
+                                                }
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
+                                        modifier = Modifier.testTag("voice_persona_${persona.name}")
                                     )
                                 }
                             }

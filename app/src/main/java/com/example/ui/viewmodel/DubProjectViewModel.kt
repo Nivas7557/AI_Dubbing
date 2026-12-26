@@ -15,6 +15,7 @@ import com.example.domain.model.DubEngineMode
 import com.example.domain.model.DubLanguage
 import com.example.domain.model.ModulationSettings
 import com.example.domain.model.ProjectStatus
+import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.VideoTelemetry
 import com.example.media.ActiveAudioTrack
 import com.example.media.ExportState
@@ -65,6 +66,9 @@ class DubProjectViewModel(
 
     private val _modulationState = MutableStateFlow(ModulationSettings())
     val modulationState: StateFlow<ModulationSettings> = _modulationState.asStateFlow()
+
+    private val _selectedVoicePersona = MutableStateFlow(StudioVoicePersona.AUTO)
+    val selectedVoicePersona: StateFlow<StudioVoicePersona> = _selectedVoicePersona.asStateFlow()
 
     private var playerControllerInstance: VoxDubPlayerController? = null
     private val playerController: VoxDubPlayerController
@@ -167,6 +171,10 @@ class DubProjectViewModel(
         val next = _modulationState.value.copy(lipOffsetMs = offsetMs.coerceIn(-300, 300))
         _modulationState.value = next
         playerControllerInstance?.updateModulation(next.bgmBalance, next.pitchShift, next.lipOffsetMs)
+    }
+
+    fun selectVoicePersona(persona: StudioVoicePersona) {
+        _selectedVoicePersona.value = persona
     }
 
     fun updateTargetLanguage(language: DubLanguage) {
@@ -319,7 +327,7 @@ class DubProjectViewModel(
                         )
                     )
                 } else {
-                    _pipelineState.value = PipelineUiState.Working("Synthesizing lip-timed voice track...", 20)
+                    _pipelineState.value = PipelineUiState.Working("Synthesizing Gemini Neural Studio Voice...", 20)
                     val wavFile = container.onDeviceSynthesizer.synthesizeDubbedAudioTrack(
                         projectId = projectId,
                         totalDurationMs = current.durationMs,
@@ -327,10 +335,11 @@ class DubProjectViewModel(
                         targetLanguage = language,
                         speakerBasePitchHz = current.detectedPitchHz,
                         modulation = modulation,
+                        preferredVoice = _selectedVoicePersona.value,
                         onSegmentProgress = { done, total ->
                             val pct = 20 + ((done.toFloat() / total.coerceAtLeast(1)) * 75).toInt()
                             _pipelineState.value = PipelineUiState.Working(
-                                "Rendering dialogue cue $done/$total with WSOLA sync...",
+                                "Generating Gemini Neural Voice cue $done/$total...",
                                 pct
                             )
                         }
@@ -357,7 +366,12 @@ class DubProjectViewModel(
                 container.projectRepository.updateProject(
                     latest.copy(status = ProjectStatus.FAILED.name, errorMessage = msg)
                 )
-                _pipelineState.value = PipelineUiState.Error(msg)
+                val appCheckErr = e as? AppCheckSetupException
+                _pipelineState.value = PipelineUiState.Error(
+                    message = msg,
+                    debugToken = appCheckErr?.debugToken,
+                    firebaseProjectId = appCheckErr?.firebaseProjectId
+                )
             }
         }
     }

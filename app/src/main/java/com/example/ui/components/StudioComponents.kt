@@ -609,7 +609,7 @@ fun ColabStatusCard(
                 }
                 else -> {
                     Text(
-                        text = "Link a free Google Colab T4 notebook for Demucs BGM split, F5-TTS voice cloning & lossless MP4 export.",
+                        text = "Link a free Google Colab T4 notebook for Demucs BGM split, Edge-TTS + Seed-VC 1:1 voice cloning & lossless MP4 export.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

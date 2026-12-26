@@ -63,10 +63,10 @@ class GeminiDubbingService(private val context: Context) {
                     properties = mapOf(
                         "startMs" to Schema.integer(description = "Dialogue cue start timestamp in milliseconds"),
                         "endMs" to Schema.integer(description = "Dialogue cue end timestamp in milliseconds"),
-                        "speakerId" to Schema.string(description = "Consistent speaker label such as Speaker 1, Speaker 2, Hero, Narrator"),
+                        "speakerId" to Schema.string(description = "Consistent speaker label including detected gender/timbre, e.g. Hero (Male Baritone), Speaker 2 (Warm Female), Narrator (Male)"),
                         "originalText" to Schema.string(description = "Transcribed original spoken line"),
                         "dubbedText" to Schema.string(
-                            description = "Natural OTT-style dubbing dialogue in target language matching emotional beats, pauses, and speaking window"
+                            description = "Pure spoken OTT dialogue in target language with natural punctuation matching emotional beats and speaking window, without stage directions or brackets"
                         ),
                         "syllableCount" to Schema.integer(description = "Approximate syllable count of dubbedText"),
                         "emotion" to Schema.enumeration(

@@ -4,13 +4,30 @@ import java.util.Locale
 
 enum class DubEngineMode(val displayName: String, val subtitle: String) {
     ON_DEVICE_GEMINI(
-        displayName = "Built-in Gemini + DSP",
-        subtitle = "Instant lip-timed script, pitch/depth match & BGM mix"
+        displayName = "Built-in Gemini Neural Voice",
+        subtitle = "Natural Gemini 3.1 studio actors matched to speaker tone & emotion"
     ),
     COLAB_GPU_PRO(
-        displayName = "Linked Free Colab GPU",
-        subtitle = "Demucs split + CosyVoice2 clone + MuseTalk crisp lip-sync"
+        displayName = "Linked Free Colab GPU (1:1 Clone)",
+        subtitle = "Demucs vocal split + Seed-VC original voice clone + lossless MP4"
     )
+}
+
+enum class StudioVoicePersona(
+    val displayName: String,
+    val toneLabel: String,
+    val apiVoiceName: String
+) {
+    AUTO("Auto Match", "Matches speaker pitch & gender", "Charon"),
+    CHARON("Charon", "Deep Cinema Male", "Charon"),
+    ORUS("Orus", "Firm Baritone Male", "Orus"),
+    FENRIR("Fenrir", "Intense Dynamic Male", "Fenrir"),
+    PUCK("Puck", "Youthful Upbeat Male", "Puck"),
+    ALGENIB("Algenib", "Gravelly Deep Male", "Algenib"),
+    KORE("Kore", "Warm Firm Female", "Kore"),
+    AOEDE("Aoede", "Breezy Natural Female", "Aoede"),
+    LEDA("Leda", "Bright Youthful Female", "Leda"),
+    ZEPHYR("Zephyr", "Clear Expressive Voice", "Zephyr")
 }
 
 enum class ProjectStatus(val label: String) {
@@ -74,8 +91,8 @@ data class VideoTelemetry(
 
 data class ModulationSettings(
     val pitchShift: Float = 1.0f,
-    val throatDepth: Float = 0.25f,
-    val bgmBalance: Float = 0.30f,
+    val throatDepth: Float = 0.0f,
+    val bgmBalance: Float = 0.35f,
     val lipOffsetMs: Int = 0
 )
 
