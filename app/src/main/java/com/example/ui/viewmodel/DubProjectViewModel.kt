@@ -107,6 +107,17 @@ class DubProjectViewModel(
     private val _actorSamplePath = MutableStateFlow<String?>(null)
     val actorSamplePath: StateFlow<String?> = _actorSamplePath.asStateFlow()
 
+    private val _cleanBgmPath = MutableStateFlow<String?>(null)
+    val cleanBgmPath: StateFlow<String?> = _cleanBgmPath.asStateFlow()
+
+    private val _isIsolatingBgm = MutableStateFlow(false)
+    val isIsolatingBgm: StateFlow<Boolean> = _isIsolatingBgm.asStateFlow()
+
+    private val _isStereoBgmIsolated = MutableStateFlow(true)
+    val isStereoBgmIsolated: StateFlow<Boolean> = _isStereoBgmIsolated.asStateFlow()
+
+    private var bgmExtractJob: Job? = null
+
     private var playerControllerInstance: VoxDubPlayerController? = null
     private val playerController: VoxDubPlayerController
         get() = playerControllerInstance ?: VoxDubPlayerController(
@@ -166,9 +177,48 @@ class DubProjectViewModel(
         colabVideoPath: String?
     ) {
         ensurePlaybackObserver()
-        playerController.loadMedia(videoUriString, dubbedAudioPath, colabVideoPath)
+        playerController.loadMedia(
+            videoUriString = videoUriString,
+            dubbedAudioPath = dubbedAudioPath,
+            colabVideoPath = colabVideoPath,
+            isolatedBgmPath = _cleanBgmPath.value
+        )
         val mod = _modulationState.value
         playerController.updateModulation(mod.bgmBalance, mod.pitchShift, mod.lipOffsetMs)
+
+        // Automatically isolate clean BGM (suppressing original actor voice) for local dubs
+        if (colabVideoPath == null && _cleanBgmPath.value == null && bgmExtractJob?.isActive != true) {
+            extractCleanBgmStem(videoUriString, dubbedAudioPath, forceRebuild = false)
+        }
+    }
+
+    fun extractCleanBgmStem(
+        videoUriString: String,
+        dubbedAudioPath: String?,
+        forceRebuild: Boolean = true
+    ) {
+        bgmExtractJob?.cancel()
+        bgmExtractJob = viewModelScope.launch {
+            _isIsolatingBgm.value = true
+            val segs = container.projectRepository.getSegments(projectId)
+            val result = container.bgmVocalSuppressor.extractCleanBgmWav(
+                projectId = projectId,
+                videoUriString = videoUriString,
+                segments = segs,
+                forceRebuild = forceRebuild
+            )
+            _isIsolatingBgm.value = false
+            if (result != null) {
+                _cleanBgmPath.value = result.bgmWavFile.absolutePath
+                _isStereoBgmIsolated.value = result.isStereoMidSide
+                playerControllerInstance?.loadMedia(
+                    videoUriString = videoUriString,
+                    dubbedAudioPath = dubbedAudioPath,
+                    colabVideoPath = null,
+                    isolatedBgmPath = result.bgmWavFile.absolutePath
+                )
+            }
+        }
     }
 
     fun togglePlayPause() {
@@ -821,7 +871,8 @@ class DubProjectViewModel(
                 originalVideoUri = current.videoUri,
                 dubbedAudioPath = current.dubbedAudioPath,
                 colabVideoPath = current.colabResultVideoPath,
-                bgmBalance = bgmBalance
+                bgmBalance = bgmBalance,
+                isolatedBgmPath = _cleanBgmPath.value
             ).collect { state ->
                 _exportState.value = state
                 if (state is ExportState.Success) {

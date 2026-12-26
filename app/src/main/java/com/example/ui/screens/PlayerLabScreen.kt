@@ -1,39 +1,39 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import androidx.annotation.OptIn
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,47 +43,54 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material.icons.rounded.Forward5
-import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.PlayerView
 import com.example.domain.model.DubEngineMode
-import com.example.domain.model.formatTimestampMs
-import com.example.media.ActiveAudioTrack
 import com.example.media.ExportState
 import com.example.ui.components.AudioFxRackCard
-import com.example.ui.components.AudioWaveformVisualizer
 import com.example.ui.components.BatchStudioMasterCard
 import com.example.ui.components.DialogueCueCard
+import com.example.ui.components.FrozenVideoPreviewDeck
 import com.example.ui.components.NeuralEngineTuningCard
+import com.example.ui.components.OpenSourceOfflineModelsCard
 import com.example.ui.components.QuotaLimitBannerCard
 import com.example.ui.components.WordPitchCurveEditorCard
 import com.example.ui.viewmodel.DubProjectViewModel
 import com.example.ui.viewmodel.PipelineUiState
 
-@OptIn(UnstableApi::class)
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
+private enum class StudioTab(
+    val label: String,
+    val icon: ImageVector
+) {
+    CUES("Cues", Icons.Rounded.Subtitles),
+    MIXER("Mixer", Icons.Rounded.Tune),
+    FX("FX Rack", Icons.Rounded.GraphicEq),
+    PITCH("Pitch", Icons.Rounded.ShowChart),
+    BATCH("Batch", Icons.Rounded.LibraryAddCheck)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerLabScreen(
     viewModel: DubProjectViewModel,
@@ -102,8 +109,18 @@ fun PlayerLabScreen(
     val adrGuideFiles by viewModel.adrGuideFiles.collectAsStateWithLifecycle()
     val recordingAdrSegmentId by viewModel.recordingAdrSegmentId.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val isIsolatingBgm by viewModel.isIsolatingBgm.collectAsStateWithLifecycle()
+    val isStereoBgmIsolated by viewModel.isStereoBgmIsolated.collectAsStateWithLifecycle()
 
     val currentProject = project ?: return
+    var activeTab by rememberSaveable { mutableStateOf(StudioTab.CUES) }
+
+    val activeSubtitleText by remember(segments, playbackState.currentPositionMs) {
+        derivedStateOf {
+            val pos = playbackState.currentPositionMs
+            segments.firstOrNull { pos in it.startMs..it.endMs }?.dubbedText
+        }
+    }
 
     LaunchedEffect(
         currentProject.videoUri,
@@ -124,11 +141,21 @@ fun PlayerLabScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Dubbing Player Lab", style = MaterialTheme.typography.titleLarge)
                         Text(
                             text = currentProject.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (currentProject.colabResultVideoPath != null) {
+                                "GPU Cloned Studio"
+                            } else {
+                                "VoxDub Studio · ${segments.size} cues"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 },
@@ -140,450 +167,399 @@ fun PlayerLabScreen(
                         )
                     }
                 },
+                actions = {
+                    if (currentProject.colabResultVideoPath == null) {
+                        FilledTonalButton(
+                            onClick = { viewModel.saveAndApplyModulation(modulation, reRenderWav = true) },
+                            enabled = pipelineState !is PipelineUiState.Working,
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .padding(end = 6.dp)
+                                .testTag("rerender_audio_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Bake", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    Button(
+                        onClick = { viewModel.exportFinalMp4(modulation.bgmBalance) },
+                        enabled = exportState !is ExportState.Progress,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .padding(end = 8.dp)
+                            .testTag("export_mp4_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Export", style = MaterialTheme.typography.labelMedium)
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
             )
         },
         bottomBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth()
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 3.dp
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    if (currentProject.colabResultVideoPath == null) {
-                        FilledTonalButton(
-                            onClick = {
-                                viewModel.saveAndApplyModulation(modulation, reRenderWav = true)
-                            },
-                            enabled = pipelineState !is PipelineUiState.Working,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("rerender_audio_button")
-                        ) {
-                            Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Bake Depth")
-                        }
-                    }
-
-                    Button(
-                        onClick = { viewModel.exportFinalMp4(modulation.bgmBalance) },
-                        enabled = exportState !is ExportState.Progress,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .height(48.dp)
-                            .testTag("export_mp4_button")
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Export Crisp MP4")
-                    }
+                StudioTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab },
+                        icon = {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = tab.label,
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("studio_tab_${tab.name.lowercase()}")
+                    )
                 }
             }
         }
     ) { innerPadding ->
-        Box(
-            contentAlignment = Alignment.TopCenter,
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 640.dp)
-            ) {
-                // Cinema Video Player Surface
-                item {
-                    Card(
-                        shape = MaterialTheme.shapes.large,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        colors = CardDefaults.cardColors(containerColor = Color.Black),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                                    .clickable { viewModel.togglePlayPause() }
-                            ) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        PlayerView(ctx).apply {
-                                            player = viewModel.videoPlayer
-                                            useController = false
-                                        }
-                                    },
-                                    update = { view -> view.player = viewModel.videoPlayer },
-                                    modifier = Modifier.fillMaxSize()
-                                )
+            val isWideScreen = maxWidth >= 720.dp
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(18.dp)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.45f))
-                                            .clickable { viewModel.skipBy(-5_000L) }
-                                            .testTag("skip_back_5s_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Replay5,
-                                            contentDescription = "Back 5 seconds",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(56.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.55f))
-                                            .clickable { viewModel.togglePlayPause() }
-                                            .testTag("play_pause_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (playbackState.isPlaying) {
-                                                Icons.Rounded.Pause
-                                            } else {
-                                                Icons.Rounded.PlayArrow
-                                            },
-                                            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
-
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.45f))
-                                            .clickable { viewModel.skipBy(5_000L) }
-                                            .testTag("skip_forward_5s_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Forward5,
-                                            contentDescription = "Forward 5 seconds",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                AudioWaveformVisualizer(
-                                    isPlaying = playbackState.isPlaying,
-                                    activeColor = if (playbackState.activeTrack == ActiveAudioTrack.AI_DUBBED) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondary
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(28.dp)
-                                )
-                                val maxDur = playbackState.durationMs.coerceAtLeast(1000L).toFloat()
-                                Slider(
-                                    value = playbackState.currentPositionMs.toFloat().coerceIn(0f, maxDur),
-                                    onValueChange = { viewModel.seekTo(it.toLong()) },
-                                    valueRange = 0f..maxDur
-                                )
-                                Row(
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = formatTimestampMs(playbackState.currentPositionMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = formatTimestampMs(playbackState.durationMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Instant Original vs AI Dubbed Track Toggle
-                item {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = playbackState.activeTrack == ActiveAudioTrack.ORIGINAL,
-                            onClick = { viewModel.setActiveTrack(ActiveAudioTrack.ORIGINAL) },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            modifier = Modifier.testTag("track_toggle_original")
-                        ) {
-                            Text("Original Audio")
-                        }
-                        SegmentedButton(
-                            selected = playbackState.activeTrack == ActiveAudioTrack.AI_DUBBED,
-                            onClick = { viewModel.setActiveTrack(ActiveAudioTrack.AI_DUBBED) },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            enabled = playbackState.hasDubTrack,
-                            modifier = Modifier.testTag("track_toggle_dubbed")
-                        ) {
-                            Text("AI Dubbed Mix")
-                        }
-                    }
-                }
-
-                // Export / Render Progress & Success Card
-                if (exportState != null) {
-                    item {
-                        ExportStatusBanner(
-                            state = exportState!!,
-                            onShareUri = { uri ->
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "video/mp4"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share Dubbed Video"))
-                            },
-                            onDismiss = { viewModel.dismissExportState() }
-                        )
-                    }
-                }
-
-                if (pipelineState is PipelineUiState.Working) {
-                    val working = pipelineState as PipelineUiState.Working
-                    item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(14.dp)
-                            ) {
-                                Text(working.stage, style = MaterialTheme.typography.bodyMedium)
-                                LinearProgressIndicator(
-                                    progress = { working.progressPercent / 100f },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
-                } else if (pipelineState is PipelineUiState.Error) {
-                    val err = pipelineState as PipelineUiState.Error
-                    item {
-                        if (err.quotaInfo != null) {
-                            QuotaLimitBannerCard(
-                                quotaInfo = err.quotaInfo,
-                                onRetryOfflineTts = {
-                                    viewModel.synthesizeDubTrack(
-                                        mode = DubEngineMode.ON_DEVICE_GEMINI,
-                                        useOfflineFallback = true,
-                                        onReady = {}
-                                    )
-                                },
-                                onSwitchToGpuMode = {
-                                    viewModel.updateEngineMode(DubEngineMode.COLAB_GPU_PRO)
-                                    viewModel.dismissPipelineError()
-                                },
-                                onDismiss = { viewModel.dismissPipelineError() }
+            val deckContent: @Composable (Modifier) -> Unit = { deckMod ->
+                Column(modifier = deckMod) {
+                    FrozenVideoPreviewDeck(
+                        videoPlayer = viewModel.videoPlayer,
+                        playbackState = playbackState,
+                        activeSubtitleText = activeSubtitleText,
+                        isColabRemuxed = currentProject.colabResultVideoPath != null,
+                        isIsolatingBgm = isIsolatingBgm,
+                        isStereoBgmIsolated = isStereoBgmIsolated,
+                        onTogglePlayPause = viewModel::togglePlayPause,
+                        onSkipBy = viewModel::skipBy,
+                        onSeekTo = viewModel::seekTo,
+                        onSelectTrack = viewModel::setActiveTrack,
+                        onReIsolateBgm = {
+                            viewModel.extractCleanBgmStem(
+                                videoUriString = currentProject.videoUri,
+                                dubbedAudioPath = currentProject.dubbedAudioPath,
+                                forceRebuild = true
                             )
-                        } else {
+                        }
+                    )
+
+                    // Slim inline status banners (only shown when active)
+                    if (exportState != null) {
+                        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            ExportStatusBanner(
+                                state = exportState!!,
+                                onShareUri = { uri ->
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "video/mp4"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Dubbed Video"))
+                                },
+                                onDismiss = { viewModel.dismissExportState() }
+                            )
+                        }
+                    }
+
+                    when (val pState = pipelineState) {
+                        is PipelineUiState.Working -> {
                             Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier.fillMaxWidth()
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(14.dp)
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(10.dp)
                                 ) {
-                                    Text(
-                                        text = err.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.weight(1f)
+                                    Text(pState.stage, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    LinearProgressIndicator(
+                                        progress = { pState.progressPercent / 100f },
+                                        modifier = Modifier.fillMaxWidth()
                                     )
-                                    FilledTonalButton(onClick = { viewModel.dismissPipelineError() }) {
-                                        Text("Dismiss")
+                                }
+                            }
+                        }
+                        is PipelineUiState.Error -> {
+                            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                if (pState.quotaInfo != null) {
+                                    QuotaLimitBannerCard(
+                                        quotaInfo = pState.quotaInfo,
+                                        onRetryOfflineTts = {
+                                            viewModel.synthesizeDubTrack(
+                                                mode = DubEngineMode.ON_DEVICE_GEMINI,
+                                                useOfflineFallback = true,
+                                                onReady = {}
+                                            )
+                                        },
+                                        onSwitchToGpuMode = {
+                                            viewModel.updateEngineMode(DubEngineMode.COLAB_GPU_PRO)
+                                            viewModel.dismissPipelineError()
+                                        },
+                                        onDismiss = { viewModel.dismissPipelineError() }
+                                    )
+                                } else {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(10.dp)
+                                        ) {
+                                            Text(
+                                                text = pState.message,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            FilledTonalButton(onClick = { viewModel.dismissPipelineError() }) {
+                                                Text("Dismiss")
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-
-                // Master Batch-to-All Studio Controls (Top of Studio Lab)
-                if (segments.isNotEmpty()) {
-                    item {
-                        BatchStudioMasterCard(
-                            totalCueCount = segments.size,
-                            selectedGlobalVoice = selectedVoicePersona,
-                            isBusy = pipelineState is PipelineUiState.Working,
-                            onSelectGlobalVoice = viewModel::selectVoicePersona,
-                            onApplyVoiceToAll = viewModel::applyVoiceToAllCues,
-                            onApplyEmotionToAll = viewModel::applyEmotionToAllCues,
-                            onApplyPitchToAll = viewModel::applyPitchToAllCues,
-                            onApplySpeedToAll = viewModel::applySpeedToAllCues,
-                            onApplyContourToAll = viewModel::applyContourToAllCues,
-                            onReRenderAll = viewModel::reRenderWithActiveTuning
-                        )
-                    }
-                }
-
-                // Real-Time Voice & Lip-Timing Modulation Lab
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(16.dp)
-                        ) {
-                            Text(
-                                text = "Real-Time Voice & Lip-Sync Controls",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-
-                            ModulationSliderRow(
-                                label = "Live Vocal Pitch",
-                                valueLabel = "${String.format("%.2f", modulation.pitchShift)}x",
-                                value = modulation.pitchShift,
-                                range = 0.75f..1.35f,
-                                onValueChange = viewModel::updatePitchShift
-                            )
-
-                            ModulationSliderRow(
-                                label = "Throat Depth (Bass Resonance)",
-                                valueLabel = "${(modulation.throatDepth * 100).toInt()}%",
-                                value = modulation.throatDepth,
-                                range = 0f..1f,
-                                onValueChange = viewModel::updateThroatDepth
-                            )
-
-                            ModulationSliderRow(
-                                label = "Original BGM Level",
-                                valueLabel = "${(modulation.bgmBalance * 100).toInt()}%",
-                                value = modulation.bgmBalance,
-                                range = 0f..1f,
-                                onValueChange = viewModel::updateBgmBalance
-                            )
-
-                            ModulationSliderRow(
-                                label = "Lip-Sync Timing Offset",
-                                valueLabel = "${if (modulation.lipOffsetMs >= 0) "+" else ""}${modulation.lipOffsetMs} ms",
-                                value = modulation.lipOffsetMs.toFloat(),
-                                range = -300f..300f,
-                                onValueChange = { viewModel.updateLipOffsetMs(it.toInt()) }
-                            )
-                        }
-                    }
-                }
-
-                // Studio Audio Effects Rack (Noise Reduction, Reverb & Echo/Delay)
-                item {
-                    AudioFxRackCard(
-                        settings = audioFxRack,
-                        isColabMode = currentProject.engineMode == DubEngineMode.COLAB_GPU_PRO.name,
-                        isBusy = pipelineState is PipelineUiState.Working,
-                        onUpdateSettings = viewModel::updateAudioFxRack,
-                        onApplyPreset = viewModel::applyAudioFxPreset,
-                        onApplyAndReRender = viewModel::applyFxRackAndReRender
-                    )
-                }
-
-                // Word-by-Word Audio Track Pitch & Inflection Curve Editor
-                if (segments.isNotEmpty()) {
-                    item {
-                        WordPitchCurveEditorCard(
-                            segments = segments,
-                            segmentWaveforms = segmentWaveforms,
-                            activePositionMs = playbackState.currentPositionMs,
-                            isPlaying = playbackState.isPlaying,
-                            isBusy = pipelineState is PipelineUiState.Working,
-                            onRequestWaveform = viewModel::loadSegmentWaveform,
-                            onTogglePlayPause = viewModel::togglePlayPause,
-                            onSelectCueSeek = { ms -> viewModel.seekTo(ms) },
-                            onSaveCurve = { segId, points, reRender ->
-                                viewModel.saveSegmentWordCurve(
-                                    segmentId = segId,
-                                    points = points,
-                                    reRenderAfterSave = reRender
-                                )
-                            }
-                        )
-                    }
-                }
-
-                // Neural Engine Timber Fine-Tuning (Anti-Robotic Acoustic Matching)
-                item {
-                    NeuralEngineTuningCard(
-                        tuning = neuralTuning,
-                        isColabMode = currentProject.engineMode == DubEngineMode.COLAB_GPU_PRO.name,
-                        isBusy = pipelineState is PipelineUiState.Working,
-                        onUpdateTuning = viewModel::updateNeuralTuning,
-                        onApplyPreset = viewModel::applyNeuralTuningPreset,
-                        onReRenderWithTuning = viewModel::reRenderWithActiveTuning
-                    )
-                }
-
-                // Synced Emotion Cue Timeline
-                if (segments.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Synced Emotion & Pause Cues",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                    items(segments, key = { it.id }) { segment ->
-                        val pos = playbackState.currentPositionMs
-                        val active = pos in segment.startMs..segment.endMs
-                        DialogueCueCard(
-                            segment = segment,
-                            isActiveNow = active,
-                            hasAdrGuide = adrGuideFiles.containsKey(segment.id),
-                            isRecordingAdr = recordingAdrSegmentId == segment.id,
-                            onToggleAdrRecord = { viewModel.toggleAdrRecording(segment.id) },
-                            onDeleteAdrGuide = { viewModel.deleteAdrGuide(segment.id) },
-                            onEditSegment = { updated -> viewModel.updateSegment(updated) },
-                            modifier = Modifier.clickable { viewModel.seekTo(segment.startMs) }
-                        )
+                        PipelineUiState.Idle -> Unit
                     }
                 }
             }
+
+            val workspaceContent: @Composable (Modifier) -> Unit = { workMod ->
+                Crossfade(
+                    targetState = activeTab,
+                    label = "studio_tab_crossfade",
+                    modifier = workMod
+                ) { tab ->
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        when (tab) {
+                            StudioTab.CUES -> {
+                                if (segments.isEmpty()) {
+                                    item {
+                                        EmptyTabNotice("No dialogue cues yet. Run Gemini analysis from the Dub Console first.")
+                                    }
+                                } else {
+                                    items(segments, key = { it.id }) { segment ->
+                                        val active = playbackState.currentPositionMs in segment.startMs..segment.endMs
+                                        DialogueCueCard(
+                                            segment = segment,
+                                            isActiveNow = active,
+                                            hasAdrGuide = adrGuideFiles.containsKey(segment.id),
+                                            isRecordingAdr = recordingAdrSegmentId == segment.id,
+                                            onToggleAdrRecord = { viewModel.toggleAdrRecording(segment.id) },
+                                            onDeleteAdrGuide = { viewModel.deleteAdrGuide(segment.id) },
+                                            onEditSegment = { updated -> viewModel.updateSegment(updated) },
+                                            modifier = Modifier.clickable { viewModel.seekTo(segment.startMs) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            StudioTab.MIXER -> {
+                                item {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        shape = MaterialTheme.shapes.medium
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(16.dp)
+                                        ) {
+                                            Text(
+                                                text = "Live Voice & Clean BGM Mixer",
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            ModulationSliderRow(
+                                                label = "Clean BGM Level (No Original Voice)",
+                                                valueLabel = "${(modulation.bgmBalance * 100).toInt()}%",
+                                                value = modulation.bgmBalance,
+                                                range = 0f..1f,
+                                                onValueChange = viewModel::updateBgmBalance
+                                            )
+                                            ModulationSliderRow(
+                                                label = "Live Vocal Pitch",
+                                                valueLabel = "${String.format("%.2f", modulation.pitchShift)}x",
+                                                value = modulation.pitchShift,
+                                                range = 0.75f..1.35f,
+                                                onValueChange = viewModel::updatePitchShift
+                                            )
+                                            ModulationSliderRow(
+                                                label = "Throat Depth (Bass Resonance)",
+                                                valueLabel = "${(modulation.throatDepth * 100).toInt()}%",
+                                                value = modulation.throatDepth,
+                                                range = 0f..1f,
+                                                onValueChange = viewModel::updateThroatDepth
+                                            )
+                                            ModulationSliderRow(
+                                                label = "Lip-Sync Timing Offset",
+                                                valueLabel = "${if (modulation.lipOffsetMs >= 0) "+" else ""}${modulation.lipOffsetMs} ms",
+                                                value = modulation.lipOffsetMs.toFloat(),
+                                                range = -300f..300f,
+                                                onValueChange = { viewModel.updateLipOffsetMs(it.toInt()) }
+                                            )
+                                        }
+                                    }
+                                }
+                                item {
+                                    NeuralEngineTuningCard(
+                                        tuning = neuralTuning,
+                                        isColabMode = currentProject.engineMode == DubEngineMode.COLAB_GPU_PRO.name,
+                                        isBusy = pipelineState is PipelineUiState.Working,
+                                        onUpdateTuning = viewModel::updateNeuralTuning,
+                                        onApplyPreset = viewModel::applyNeuralTuningPreset,
+                                        onReRenderWithTuning = viewModel::reRenderWithActiveTuning
+                                    )
+                                }
+                            }
+
+                            StudioTab.FX -> {
+                                item {
+                                    AudioFxRackCard(
+                                        settings = audioFxRack,
+                                        isColabMode = currentProject.engineMode == DubEngineMode.COLAB_GPU_PRO.name,
+                                        isBusy = pipelineState is PipelineUiState.Working,
+                                        onUpdateSettings = viewModel::updateAudioFxRack,
+                                        onApplyPreset = viewModel::applyAudioFxPreset,
+                                        onApplyAndReRender = viewModel::applyFxRackAndReRender
+                                    )
+                                }
+                            }
+
+                            StudioTab.PITCH -> {
+                                if (segments.isEmpty()) {
+                                    item {
+                                        EmptyTabNotice("Generate dialogue cues first to sculpt word-by-word pitch curves.")
+                                    }
+                                } else {
+                                    item {
+                                        WordPitchCurveEditorCard(
+                                            segments = segments,
+                                            segmentWaveforms = segmentWaveforms,
+                                            activePositionMs = playbackState.currentPositionMs,
+                                            isPlaying = playbackState.isPlaying,
+                                            isBusy = pipelineState is PipelineUiState.Working,
+                                            onRequestWaveform = viewModel::loadSegmentWaveform,
+                                            onTogglePlayPause = viewModel::togglePlayPause,
+                                            onSelectCueSeek = { ms -> viewModel.seekTo(ms) },
+                                            onSaveCurve = { segId, points, reRender ->
+                                                viewModel.saveSegmentWordCurve(
+                                                    segmentId = segId,
+                                                    points = points,
+                                                    reRenderAfterSave = reRender
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            StudioTab.BATCH -> {
+                                if (segments.isNotEmpty()) {
+                                    item {
+                                        BatchStudioMasterCard(
+                                            totalCueCount = segments.size,
+                                            selectedGlobalVoice = selectedVoicePersona,
+                                            isBusy = pipelineState is PipelineUiState.Working,
+                                            onSelectGlobalVoice = viewModel::selectVoicePersona,
+                                            onApplyVoiceToAll = viewModel::applyVoiceToAllCues,
+                                            onApplyEmotionToAll = viewModel::applyEmotionToAllCues,
+                                            onApplyPitchToAll = viewModel::applyPitchToAllCues,
+                                            onApplySpeedToAll = viewModel::applySpeedToAllCues,
+                                            onApplyContourToAll = viewModel::applyContourToAllCues,
+                                            onReRenderAll = viewModel::reRenderWithActiveTuning
+                                        )
+                                    }
+                                }
+                                item {
+                                    OpenSourceOfflineModelsCard()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isWideScreen) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    deckContent(
+                        Modifier
+                            .weight(0.46f)
+                            .fillMaxHeight()
+                    )
+                    workspaceContent(
+                        Modifier
+                            .weight(0.54f)
+                            .fillMaxHeight()
+                    )
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Frozen video preview deck stays locked at top!
+                    deckContent(Modifier.fillMaxWidth())
+                    // Tabbed workspace scrolls independently below it
+                    workspaceContent(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun EmptyTabNotice(message: String) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(20.dp)
+        )
     }
 }
 
@@ -625,16 +601,16 @@ private fun ExportStatusBanner(
                 is ExportState.Progress -> MaterialTheme.colorScheme.surfaceContainerHigh
             }
         ),
-        shape = MaterialTheme.shapes.medium,
+        shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(14.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(10.dp)
         ) {
             when (state) {
                 is ExportState.Progress -> {
-                    Text(state.stage, style = MaterialTheme.typography.bodyMedium)
+                    Text(state.stage, style = MaterialTheme.typography.labelMedium)
                     LinearProgressIndicator(
                         progress = { state.percent / 100f },
                         modifier = Modifier.fillMaxWidth()
@@ -643,30 +619,45 @@ private fun ExportStatusBanner(
                 is ExportState.Success -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = "Saved crisp MP4 to Movies/VoxDub!",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onShareUri(state.galleryUri) },
-                            modifier = Modifier.testTag("share_mp4_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Share MP4")
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Saved to Movies/VoxDub!",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         }
-                        FilledTonalButton(onClick = onDismiss) {
-                            Text("Done")
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = { onShareUri(state.galleryUri) },
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("share_mp4_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Share", style = MaterialTheme.typography.labelMedium)
+                            }
+                            FilledTonalButton(
+                                onClick = onDismiss,
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Done", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }

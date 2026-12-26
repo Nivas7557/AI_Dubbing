@@ -51,7 +51,8 @@ class Mp4ExportManager(private val context: Context) {
         originalVideoUri: String,
         dubbedAudioPath: String?,
         colabVideoPath: String?,
-        bgmBalance: Float
+        bgmBalance: Float,
+        isolatedBgmPath: String? = null
     ): Flow<ExportState> = channelFlow {
         send(ExportState.Progress(5, "Preparing Media3 composition..."))
 
@@ -80,25 +81,27 @@ class Mp4ExportManager(private val context: Context) {
             Uri.parse(originalVideoUri)
         }
 
-        val videoSequence = if (bgmBalance > 0.05f) {
-            val bgmProcessor = ChannelMixingAudioProcessor().apply {
-                // Scale stereo and mono channels smoothly by bgmBalance
-                putChannelMixingMatrix(createScaledMatrix(1, bgmBalance))
-                putChannelMixingMatrix(createScaledMatrix(2, bgmBalance))
-            }
-            val videoItem = EditedMediaItem.Builder(MediaItem.fromUri(videoUri))
-                .setEffects(Effects(listOf(bgmProcessor), emptyList()))
-                .build()
-            EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoItem))
-        } else {
-            val videoItem = EditedMediaItem.Builder(MediaItem.fromUri(videoUri)).build()
-            EditedMediaItemSequence.withVideoFrom(listOf(videoItem))
-        }
+        // Video only — NEVER mix the original actor's dialogue into the dubbed export
+        val videoItem = EditedMediaItem.Builder(MediaItem.fromUri(videoUri)).build()
+        val videoSequence = EditedMediaItemSequence.withVideoFrom(listOf(videoItem))
 
         val dubAudioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(dubFile))).build()
         val dubSequence = EditedMediaItemSequence.withAudioFrom(listOf(dubAudioItem))
 
-        val composition = Composition.Builder(videoSequence, dubSequence).build()
+        val cleanBgmFile = isolatedBgmPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 1024L }
+        val composition = if (bgmBalance > 0.05f && cleanBgmFile != null) {
+            val bgmProcessor = ChannelMixingAudioProcessor().apply {
+                putChannelMixingMatrix(createScaledMatrix(1, bgmBalance))
+                putChannelMixingMatrix(createScaledMatrix(2, bgmBalance))
+            }
+            val bgmItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(cleanBgmFile)))
+                .setEffects(Effects(listOf(bgmProcessor), emptyList()))
+                .build()
+            val bgmSequence = EditedMediaItemSequence.withAudioFrom(listOf(bgmItem))
+            Composition.Builder(videoSequence, dubSequence, bgmSequence).build()
+        } else {
+            Composition.Builder(videoSequence, dubSequence).build()
+        }
 
         send(ExportState.Progress(15, "Transcoding video & dubbed audio..."))
 

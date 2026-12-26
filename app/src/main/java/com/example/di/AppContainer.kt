@@ -2,6 +2,7 @@ package com.example.di
 
 import android.content.Context
 import com.example.ai.GeminiDubbingService
+import com.example.audio.BgmVocalSuppressor
 import com.example.audio.MicGuideRecorder
 import com.example.audio.OnDeviceDubSynthesizer
 import com.example.audio.VideoMetadataInspector
@@ -18,6 +19,7 @@ class AppContainer(context: Context) {
     val projectRepository by lazy { DubProjectRepository(database.dubDao()) }
     val settingsRepository by lazy { SettingsRepository(appContext) }
     val metadataInspector by lazy { VideoMetadataInspector(appContext) }
+    val bgmVocalSuppressor by lazy { BgmVocalSuppressor(appContext) }
     val geminiDubbingService by lazy { GeminiDubbingService(appContext) }
     val onDeviceSynthesizer by lazy { OnDeviceDubSynthesizer(appContext) }
     val micGuideRecorder by lazy { MicGuideRecorder(appContext) }
