@@ -408,16 +408,77 @@ def download(job_id: str):
 Path("/content/server.py").write_text(SERVER_CODE, encoding="utf-8")
 print("Wrote /content/server.py successfully!")
 
-# 6) Start FastAPI worker cleanly & open free HTTPS Cloudflare tunnel
+# 6) Start FastAPI worker + Cloudflare tunnel in background & print URL cleanly (NO infinite hang!)
+import urllib.request
+
 os.system("pkill -f 'uvicorn server:app' || true")
+os.system("pkill -f 'cloudflared tunnel' || true")
+time.sleep(1)
 os.chdir("/content")
-uvicorn_log = open("/content/uvicorn.log", "w")
-subprocess.Popen(
-    [sys.executable, "-m", "uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000"],
-    stdout=uvicorn_log, stderr=uvicorn_log
-)
-time.sleep(2)
-print("Starting Cloudflare tunnel — copy the https://*.trycloudflare.com URL into VoxDub:")
-sh("/usr/local/bin/cloudflared tunnel --url http://localhost:8000")
+
+uvicorn_log_path = Path("/content/uvicorn.log")
+cf_log_path = Path("/content/cloudflared.log")
+url_out_path = Path("/content/voxdub_tunnel_url.txt")
+
+with open(uvicorn_log_path, "w", encoding="utf-8") as u_log:
+    subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000"],
+        stdout=u_log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+
+print("Waiting for VoxDub FastAPI worker on port 8000...", flush=True)
+server_ok = False
+for _ in range(25):
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2) as resp:
+            if resp.status == 200:
+                print("FastAPI worker ONLINE:", resp.read().decode("utf-8"), flush=True)
+                server_ok = True
+                break
+    except Exception:
+        time.sleep(1)
+
+if not server_ok:
+    print("ERROR: FastAPI worker did not start. Last uvicorn log lines:", flush=True)
+    if uvicorn_log_path.exists():
+        lines = uvicorn_log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        print("\n".join(lines[-40:]), flush=True)
+    raise RuntimeError("uvicorn failed to boot — check log above.")
+
+with open(cf_log_path, "w", encoding="utf-8") as cf_log:
+    subprocess.Popen(
+        ["/usr/local/bin/cloudflared", "tunnel", "--url", "http://localhost:8000", "--no-autoupdate"],
+        stdout=cf_log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+
+print("Opening free HTTPS Cloudflare tunnel (takes ~5-15s)...", flush=True)
+tunnel_re = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+tunnel_url = None
+for _ in range(45):
+    if cf_log_path.exists():
+        txt = cf_log_path.read_text(encoding="utf-8", errors="replace")
+        m = tunnel_re.search(txt)
+        if m:
+            tunnel_url = m.group(0)
+            break
+    time.sleep(1)
+
+if tunnel_url:
+    url_out_path.write_text(tunnel_url, encoding="utf-8")
+    print("=" * 64, flush=True)
+    print("COPY THIS URL INTO VOXDUB (NOT the colab.research.google.com link!):", flush=True)
+    print(tunnel_url, flush=True)
+    print("=" * 64, flush=True)
+    print("GPU worker + tunnel are running in the background.", flush=True)
+    print("This cell is DONE! Switch back to VoxDub and tap Paste & Connect.", flush=True)
+else:
+    print("WARN: Tunnel URL not detected within 45s. Last cloudflared log lines:", flush=True)
+    if cf_log_path.exists():
+        lines = cf_log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        print("\n".join(lines[-40:]), flush=True)
     """.trimIndent()
 }
