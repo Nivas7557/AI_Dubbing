@@ -34,12 +34,12 @@ jobs:
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Restored persistent debug.keystore from debug.keystore.base64"
+          else
+            echo "::error::debug.keystore.base64 is missing! Persistent keystore is required so V0.0.x APK updates never conflict."
+            exit 1
           fi
+          keytool -list -v -keystore debug.keystore -storepass android | grep -E "SHA1|SHA256" || true
 
       - name: Verify Firebase config (google-services.json)
         env:

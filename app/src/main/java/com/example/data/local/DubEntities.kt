@@ -61,5 +61,6 @@ data class DialogueSegmentEntity(
     val pitchScale: Float = 1.0f,
     val speakingRate: Float = 1.0f,
     val pauseBeforeMs: Int = 0,
-    val energyLevel: Float = 0.7f
+    val energyLevel: Float = 0.7f,
+    val inflectionCurveJson: String = ""
 )

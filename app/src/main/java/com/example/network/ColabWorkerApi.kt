@@ -2,6 +2,9 @@ package com.example.network
 
 import android.content.Context
 import com.example.data.local.DialogueSegmentEntity
+import com.example.domain.model.EmotionTag
+import com.example.domain.model.NeuralEngineTuning
+import com.example.domain.model.decodeWordInflections
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -61,7 +64,8 @@ interface ColabWorkerApi {
         @Part("target_language") targetLanguage: okhttp3.RequestBody,
         @Part("enable_lip_sync") enableLipSync: okhttp3.RequestBody,
         @Part("preserve_bgm") preserveBgm: okhttp3.RequestBody,
-        @Part("segments_json") segmentsJson: okhttp3.RequestBody
+        @Part("segments_json") segmentsJson: okhttp3.RequestBody,
+        @Part("neural_tuning_json") neuralTuningJson: okhttp3.RequestBody
     ): ColabDubSubmitResponse
 
     @GET("api/jobs/{jobId}")
@@ -121,6 +125,7 @@ class ColabWorkerClient(private val context: Context) {
         enableVisualLipSync: Boolean,
         preserveBgm: Boolean,
         segments: List<DialogueSegmentEntity>,
+        neuralTuning: NeuralEngineTuning = NeuralEngineTuning(),
         onProgress: (stage: String, percent: Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val api = buildApi(baseUrl)
@@ -134,6 +139,31 @@ class ColabWorkerClient(private val context: Context) {
         val textPlain = "text/plain".toMediaType()
         val segmentsPayload = JSONArray().apply {
             segments.forEach { s ->
+                val emotion = EmotionTag.fromRaw(s.emotion)
+                val curve = decodeWordInflections(
+                    json = s.inflectionCurveJson,
+                    fallbackText = s.dubbedText,
+                    fallbackEmotion = emotion,
+                    fallbackPitch = s.pitchScale,
+                    fallbackEnergy = s.energyLevel,
+                    fallbackSpeed = s.speakingRate
+                )
+                val curveArr = JSONArray().apply {
+                    curve.forEach { pt ->
+                        put(JSONObject().apply {
+                            put("word", pt.word)
+                            put("pitch", pt.pitchMultiplier)
+                            put("end_pitch", pt.endPitchMultiplier)
+                            put("loudness", pt.loudness)
+                            put("end_loudness", pt.endLoudness)
+                            put("start_speed", pt.startSpeed)
+                            put("end_speed", pt.endSpeed)
+                            put("effect", pt.effect.name)
+                            put("end_effect", pt.endEffect.name)
+                            put("contour_shape", pt.contourShape.name)
+                        })
+                    }
+                }
                 put(JSONObject().apply {
                     put("start_ms", s.startMs)
                     put("end_ms", s.endMs)
@@ -142,8 +172,20 @@ class ColabWorkerClient(private val context: Context) {
                     put("emotion", s.emotion)
                     put("pitch_scale", s.pitchScale)
                     put("speaking_rate", s.speakingRate)
+                    put("energy_level", s.energyLevel)
+                    put("word_inflections", curveArr)
                 })
             }
+        }.toString()
+
+        val tuningPayload = JSONObject().apply {
+            put("timbre_warmth", neuralTuning.timbreWarmth)
+            put("air_presence", neuralTuning.airPresence)
+            put("breath_texture", neuralTuning.breathTexture)
+            put("prosody_strength", neuralTuning.prosodyStrength)
+            put("formant_preserve", neuralTuning.formantPreserve)
+            put("diffusion_steps", neuralTuning.cloneDiffusionSteps)
+            put("f0_condition", neuralTuning.f0Conditioning)
         }.toString()
 
         val submitResp = api.submitDubJob(
@@ -151,7 +193,8 @@ class ColabWorkerClient(private val context: Context) {
             targetLanguage = targetLanguageCode.toRequestBody(textPlain),
             enableLipSync = enableVisualLipSync.toString().toRequestBody(textPlain),
             preserveBgm = preserveBgm.toString().toRequestBody(textPlain),
-            segmentsJson = segmentsPayload.toRequestBody("application/json".toMediaType())
+            segmentsJson = segmentsPayload.toRequestBody("application/json".toMediaType()),
+            neuralTuningJson = tuningPayload.toRequestBody("application/json".toMediaType())
         )
 
         var resultUrl: String? = null

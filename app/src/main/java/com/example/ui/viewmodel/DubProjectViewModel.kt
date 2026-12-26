@@ -13,15 +13,26 @@ import com.example.data.local.StudioSettings
 import com.example.di.AppContainer
 import com.example.domain.model.DubEngineMode
 import com.example.domain.model.DubLanguage
+import com.example.domain.model.EmotionTag
 import com.example.domain.model.ModulationSettings
+import com.example.domain.model.NeuralEngineTuning
+import com.example.domain.model.NeuralTuningPreset
 import com.example.domain.model.ProjectStatus
 import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.VideoTelemetry
+import com.example.domain.model.WordContourShape
+import com.example.domain.model.WordInflectionEffect
+import com.example.domain.model.WordInflectionPoint
+import com.example.domain.model.buildDefaultWordInflections
+import com.example.domain.model.decodeWordInflections
+import com.example.domain.model.encodeWordInflections
 import com.example.media.ActiveAudioTrack
 import com.example.media.ExportState
 import com.example.media.PlayerPlaybackState
 import com.example.media.VoxDubPlayerController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -70,6 +81,10 @@ class DubProjectViewModel(
     private val _selectedVoicePersona = MutableStateFlow(StudioVoicePersona.AUTO)
     val selectedVoicePersona: StateFlow<StudioVoicePersona> = _selectedVoicePersona.asStateFlow()
 
+    private val _neuralTuning = MutableStateFlow(NeuralEngineTuning())
+    val neuralTuning: StateFlow<NeuralEngineTuning> = _neuralTuning.asStateFlow()
+    private var tuningPersistJob: Job? = null
+
     private var playerControllerInstance: VoxDubPlayerController? = null
     private val playerController: VoxDubPlayerController
         get() = playerControllerInstance ?: VoxDubPlayerController(
@@ -90,6 +105,7 @@ class DubProjectViewModel(
 
     init {
         viewModelScope.launch {
+            _neuralTuning.value = container.settingsRepository.settings.first().neuralTuning
             val saved = container.projectRepository.getProject(projectId) ?: return@launch
             val mod = ModulationSettings(
                 pitchShift = saved.pitchShift,
@@ -175,6 +191,225 @@ class DubProjectViewModel(
 
     fun selectVoicePersona(persona: StudioVoicePersona) {
         _selectedVoicePersona.value = persona
+    }
+
+    fun updateNeuralTuning(tuning: NeuralEngineTuning) {
+        val clamped = tuning.copy(
+            timbreWarmth = tuning.timbreWarmth.coerceIn(0f, 1f),
+            airPresence = tuning.airPresence.coerceIn(0f, 1f),
+            breathTexture = tuning.breathTexture.coerceIn(0f, 1f),
+            prosodyStrength = tuning.prosodyStrength.coerceIn(0f, 1.5f),
+            formantPreserve = tuning.formantPreserve.coerceIn(0f, 1f),
+            cloneDiffusionSteps = tuning.cloneDiffusionSteps.coerceIn(15, 50)
+        )
+        _neuralTuning.value = clamped
+        tuningPersistJob?.cancel()
+        tuningPersistJob = viewModelScope.launch {
+            delay(150L)
+            container.settingsRepository.updateNeuralTuning(clamped)
+        }
+    }
+
+    fun applyNeuralTuningPreset(preset: NeuralTuningPreset) {
+        _neuralTuning.value = preset.tuning
+        tuningPersistJob?.cancel()
+        tuningPersistJob = viewModelScope.launch {
+            container.settingsRepository.updateNeuralTuning(preset.tuning)
+        }
+    }
+
+    fun saveSegmentWordCurve(
+        segmentId: Long,
+        points: List<WordInflectionPoint>,
+        reRenderAfterSave: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val seg = container.projectRepository.getSegments(projectId)
+                .firstOrNull { it.id == segmentId } ?: return@launch
+            val encoded = encodeWordInflections(points)
+            container.projectRepository.updateSegment(
+                seg.copy(inflectionCurveJson = encoded)
+            )
+            if (reRenderAfterSave) {
+                val current = container.projectRepository.getProject(projectId) ?: return@launch
+                val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
+                    .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
+                synthesizeDubTrack(activeMode) {}
+            }
+        }
+    }
+
+    fun reRenderWithActiveTuning() {
+        viewModelScope.launch {
+            container.settingsRepository.updateNeuralTuning(_neuralTuning.value)
+            val current = container.projectRepository.getProject(projectId) ?: return@launch
+            val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
+                .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
+            synthesizeDubTrack(activeMode) {}
+        }
+    }
+
+    fun applyVoiceToAllCues(persona: StudioVoicePersona) {
+        _selectedVoicePersona.value = persona
+        viewModelScope.launch {
+            val all = container.projectRepository.getSegments(projectId)
+            val speakerLabel = if (persona == StudioVoicePersona.AUTO) "Speaker 1" else persona.apiVoiceName
+            val updated = all.map { seg ->
+                if (persona == StudioVoicePersona.AUTO && StudioVoicePersona.fromRaw(seg.speakerId) == null) {
+                    seg
+                } else {
+                    seg.copy(speakerId = speakerLabel)
+                }
+            }
+            if (updated.isNotEmpty()) {
+                container.projectRepository.replaceSegments(projectId, updated)
+            }
+        }
+    }
+
+    fun applyEmotionToAllCues(emotion: EmotionTag, applyDefaults: Boolean) {
+        viewModelScope.launch {
+            val all = container.projectRepository.getSegments(projectId)
+            val updated = all.map { seg ->
+                val pitch = if (applyDefaults) emotion.defaultPitch else seg.pitchScale
+                val speed = if (applyDefaults) emotion.defaultSpeed else seg.speakingRate
+                val energy = if (applyDefaults) emotion.defaultEnergy else seg.energyLevel
+                val curveJson = if (applyDefaults || seg.inflectionCurveJson.isNotBlank()) {
+                    encodeWordInflections(
+                        buildDefaultWordInflections(
+                            text = seg.dubbedText,
+                            emotion = emotion,
+                            basePitch = pitch,
+                            baseEnergy = energy,
+                            baseSpeed = speed
+                        )
+                    )
+                } else {
+                    ""
+                }
+                seg.copy(
+                    emotion = emotion.name,
+                    pitchScale = pitch,
+                    speakingRate = speed,
+                    energyLevel = energy,
+                    inflectionCurveJson = curveJson
+                )
+            }
+            if (updated.isNotEmpty()) {
+                container.projectRepository.replaceSegments(projectId, updated)
+            }
+        }
+    }
+
+    fun applyPitchToAllCues(pitch: Float) {
+        val clamped = pitch.coerceIn(0.75f, 1.35f)
+        updatePitchShift(clamped)
+        viewModelScope.launch {
+            val all = container.projectRepository.getSegments(projectId)
+            val updated = all.map { seg ->
+                val existing = decodeWordInflections(
+                    json = seg.inflectionCurveJson,
+                    fallbackText = seg.dubbedText,
+                    fallbackEmotion = EmotionTag.fromRaw(seg.emotion),
+                    fallbackPitch = clamped,
+                    fallbackEnergy = seg.energyLevel,
+                    fallbackSpeed = seg.speakingRate
+                ).map { pt ->
+                    pt.copy(pitchMultiplier = clamped, endPitchMultiplier = clamped)
+                }
+                seg.copy(
+                    pitchScale = clamped,
+                    inflectionCurveJson = encodeWordInflections(existing)
+                )
+            }
+            if (updated.isNotEmpty()) {
+                container.projectRepository.replaceSegments(projectId, updated)
+            }
+        }
+    }
+
+    fun applySpeedToAllCues(speed: Float) {
+        val clamped = speed.coerceIn(0.70f, 1.45f)
+        viewModelScope.launch {
+            val all = container.projectRepository.getSegments(projectId)
+            val updated = all.map { seg ->
+                val existing = decodeWordInflections(
+                    json = seg.inflectionCurveJson,
+                    fallbackText = seg.dubbedText,
+                    fallbackEmotion = EmotionTag.fromRaw(seg.emotion),
+                    fallbackPitch = seg.pitchScale,
+                    fallbackEnergy = seg.energyLevel,
+                    fallbackSpeed = clamped
+                ).map { pt ->
+                    pt.copy(startSpeed = clamped, endSpeed = clamped)
+                }
+                seg.copy(
+                    speakingRate = clamped,
+                    inflectionCurveJson = encodeWordInflections(existing)
+                )
+            }
+            if (updated.isNotEmpty()) {
+                container.projectRepository.replaceSegments(projectId, updated)
+            }
+        }
+    }
+
+    fun applyContourToAllCues(shape: WordContourShape) {
+        viewModelScope.launch {
+            val all = container.projectRepository.getSegments(projectId)
+            val updated = all.map { seg ->
+                val curve = decodeWordInflections(
+                    json = seg.inflectionCurveJson,
+                    fallbackText = seg.dubbedText,
+                    fallbackEmotion = EmotionTag.fromRaw(seg.emotion),
+                    fallbackPitch = seg.pitchScale,
+                    fallbackEnergy = seg.energyLevel,
+                    fallbackSpeed = seg.speakingRate
+                ).map { pt ->
+                    when (shape) {
+                        WordContourShape.ATTACK_DROP -> pt.copy(
+                            contourShape = shape,
+                            effect = WordInflectionEffect.LOUD_PEAK,
+                            endEffect = WordInflectionEffect.SLOW_HEAVY,
+                            pitchMultiplier = 1.18f,
+                            endPitchMultiplier = 0.86f,
+                            loudness = 0.95f,
+                            endLoudness = 0.46f,
+                            startSpeed = 1.28f,
+                            endSpeed = 0.74f
+                        )
+                        WordContourShape.RISE_SWELL -> pt.copy(
+                            contourShape = shape,
+                            effect = WordInflectionEffect.SLOW_HEAVY,
+                            endEffect = WordInflectionEffect.LOUD_PEAK,
+                            pitchMultiplier = 0.88f,
+                            endPitchMultiplier = 1.22f,
+                            loudness = 0.50f,
+                            endLoudness = 0.98f,
+                            startSpeed = 0.76f,
+                            endSpeed = 1.24f
+                        )
+                        WordContourShape.EXPONENTIAL, WordContourShape.LINEAR, WordContourShape.S_CURVE -> pt.copy(
+                            contourShape = shape,
+                            endPitchMultiplier = (pt.pitchMultiplier + 0.14f).coerceAtMost(1.35f),
+                            endLoudness = (pt.loudness + 0.15f).coerceAtMost(1.0f),
+                            endSpeed = (pt.startSpeed + 0.18f).coerceAtMost(1.45f)
+                        )
+                        WordContourShape.STEADY -> pt.copy(
+                            contourShape = shape,
+                            endPitchMultiplier = pt.pitchMultiplier,
+                            endLoudness = pt.loudness,
+                            endSpeed = pt.startSpeed,
+                            endEffect = pt.effect
+                        )
+                    }
+                }
+                seg.copy(inflectionCurveJson = encodeWordInflections(curve))
+            }
+            if (updated.isNotEmpty()) {
+                container.projectRepository.replaceSegments(projectId, updated)
+            }
+        }
     }
 
     fun updateTargetLanguage(language: DubLanguage) {
@@ -313,6 +548,7 @@ class DubProjectViewModel(
                         enableVisualLipSync = studioSettings.enableVisualLipSyncOnColab,
                         preserveBgm = studioSettings.preserveOriginalBgm,
                         segments = currentSegments,
+                        neuralTuning = _neuralTuning.value,
                         onProgress = { stage, pct ->
                             _pipelineState.value = PipelineUiState.Working(stage, pct)
                         }
@@ -336,6 +572,7 @@ class DubProjectViewModel(
                         speakerBasePitchHz = current.detectedPitchHz,
                         modulation = modulation,
                         preferredVoice = _selectedVoicePersona.value,
+                        neuralTuning = _neuralTuning.value,
                         onSegmentProgress = { done, total ->
                             val pct = 20 + ((done.toFloat() / total.coerceAtLeast(1)) * 75).toInt()
                             _pipelineState.value = PipelineUiState.Working(
@@ -388,7 +625,9 @@ class DubProjectViewModel(
                 )
             )
             if (reRenderWav) {
-                synthesizeDubTrack(DubEngineMode.ON_DEVICE_GEMINI) {}
+                val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
+                    .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
+                synthesizeDubTrack(activeMode) {}
             }
         }
     }

@@ -64,11 +64,18 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilledTonalButton
 import com.example.data.local.DialogueSegmentEntity
 import com.example.domain.model.EmotionTag
 import com.example.domain.model.ProjectStatus
+import com.example.domain.model.RasaCategory
+import com.example.domain.model.StudioVoicePersona
+import com.example.domain.model.decodeWordInflections
+import com.example.domain.model.encodeWordInflections
 import com.example.domain.model.formatTimestampMs
 import com.example.ui.viewmodel.ColabConnectionState
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -97,14 +104,14 @@ fun StatusPill(status: ProjectStatus, modifier: Modifier = Modifier) {
 
 @Composable
 fun EmotionPill(emotion: EmotionTag, modifier: Modifier = Modifier) {
-    val (bg, fg) = when (emotion) {
-        EmotionTag.ANGRY, EmotionTag.INTENSE ->
+    val (bg, fg) = when (emotion.rasa) {
+        RasaCategory.RAUDRA, RasaCategory.VEERA ->
             MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-        EmotionTag.DRAMATIC, EmotionTag.HAPPY ->
+        RasaCategory.HASYA, RasaCategory.ADBHUTA ->
             MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-        EmotionTag.WHISPER, EmotionTag.SAD ->
+        RasaCategory.SHRINGARA, RasaCategory.KARUNA, RasaCategory.BHAYANAKA ->
             MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.primary
-        EmotionTag.NEUTRAL ->
+        RasaCategory.SHANTA, RasaCategory.BIBHATSA ->
             MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
@@ -113,7 +120,7 @@ fun EmotionPill(emotion: EmotionTag, modifier: Modifier = Modifier) {
         modifier = modifier
     ) {
         Text(
-            text = emotion.label.uppercase(),
+            text = "${emotion.rasa.title.uppercase(Locale.US)} • ${emotion.label.uppercase(Locale.US)}",
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -255,7 +262,7 @@ fun DialogueCueCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = "${segment.speakerId} • ${segment.syllableCount} syl • Pitch ${String.format("%.2f", segment.pitchScale)}x",
+                    text = "${segment.speakerId} • Pitch ${String.format(Locale.US, "%.2fx", segment.pitchScale)} • Speed ${String.format(Locale.US, "%.2fx", segment.speakingRate)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -283,19 +290,26 @@ private fun EditSegmentDialog(
 ) {
     var dubbedText by remember { mutableStateOf(segment.dubbedText) }
     var selectedEmotion by remember { mutableStateOf(EmotionTag.fromRaw(segment.emotion)) }
+    var selectedPersona by remember {
+        mutableStateOf(StudioVoicePersona.fromRaw(segment.speakerId) ?: StudioVoicePersona.AUTO)
+    }
     var pitchScale by remember { mutableFloatStateOf(segment.pitchScale) }
     var speakingRate by remember { mutableFloatStateOf(segment.speakingRate) }
+    var showNavarasaPicker by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Tune Dialogue Cue",
+                text = "Tune Individual Cue",
                 style = MaterialTheme.typography.titleLarge
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = "${formatTimestampMs(segment.startMs)} - ${formatTimestampMs(segment.endMs)}",
                     style = MaterialTheme.typography.labelMedium,
@@ -310,18 +324,62 @@ private fun EditSegmentDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "Emotion Tone",
+                    text = "Cue Voice Persona (Individual)",
                     style = MaterialTheme.typography.labelLarge
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    StudioVoicePersona.entries.forEach { persona ->
+                        FilterChip(
+                            selected = selectedPersona == persona,
+                            onClick = { selectedPersona = persona },
+                            label = {
+                                Text(
+                                    if (persona == StudioVoicePersona.AUTO) "Auto/Keep" else persona.displayName,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
+                            ),
+                            modifier = Modifier.testTag("cue_voice_${persona.name}")
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Emotion Tone (${selectedEmotion.rasa.title}: ${selectedEmotion.label})",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                FilledTonalButton(
+                    onClick = { showNavarasaPicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("cue_open_36_emotions")
+                ) {
+                    Text("Browse All 36 Navarasa Emotions")
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                 ) {
                     listOf(
                         EmotionTag.NEUTRAL,
                         EmotionTag.INTENSE,
-                        EmotionTag.DRAMATIC,
-                        EmotionTag.WHISPER
+                        EmotionTag.RAGE_SHOUT,
+                        EmotionTag.TERRIFIED,
+                        EmotionTag.TREMBLING,
+                        EmotionTag.WHISPER,
+                        EmotionTag.WEEPING,
+                        EmotionTag.SARCASTIC,
+                        EmotionTag.DRAMATIC
                     ).forEach { tag ->
                         FilterChip(
                             selected = selectedEmotion == tag,
@@ -334,36 +392,58 @@ private fun EditSegmentDialog(
                     }
                 }
                 Text(
-                    text = "Cue Pitch: ${String.format("%.2f", pitchScale)}x",
+                    text = "Cue Pitch: ${String.format(Locale.US, "%.2fx", pitchScale)}",
                     style = MaterialTheme.typography.labelMedium
                 )
                 Slider(
                     value = pitchScale,
                     onValueChange = { pitchScale = it },
-                    valueRange = 0.75f..1.30f
+                    valueRange = 0.75f..1.35f
                 )
                 Text(
-                    text = "Speaking Cadence: ${String.format("%.2f", speakingRate)}x",
+                    text = "Speaking Speed: ${String.format(Locale.US, "%.2fx", speakingRate)}",
                     style = MaterialTheme.typography.labelMedium
                 )
                 Slider(
                     value = speakingRate,
                     onValueChange = { speakingRate = it },
-                    valueRange = 0.75f..1.35f
+                    valueRange = 0.70f..1.45f
                 )
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    val estSyllables = dubbedText.trim().split(Regex("\\s+")).size * 2
+                    val trimmed = dubbedText.trim()
+                    val estSyllables = trimmed.split(Regex("\\s+")).size * 2
+                    val updatedSpeakerId = if (selectedPersona == StudioVoicePersona.AUTO) {
+                        if (StudioVoicePersona.fromRaw(segment.speakerId) != null) "Speaker 1" else segment.speakerId
+                    } else {
+                        selectedPersona.apiVoiceName
+                    }
+                    val updatedCurve = if (segment.inflectionCurveJson.isNotBlank()) {
+                        encodeWordInflections(
+                            decodeWordInflections(
+                                json = segment.inflectionCurveJson,
+                                fallbackText = trimmed,
+                                fallbackEmotion = selectedEmotion,
+                                fallbackPitch = pitchScale,
+                                fallbackEnergy = segment.energyLevel,
+                                fallbackSpeed = speakingRate
+                            )
+                        )
+                    } else {
+                        ""
+                    }
                     onSave(
                         segment.copy(
-                            dubbedText = dubbedText.trim(),
+                            speakerId = updatedSpeakerId,
+                            dubbedText = trimmed,
                             emotion = selectedEmotion.name,
                             pitchScale = pitchScale,
                             speakingRate = speakingRate,
-                            syllableCount = estSyllables.coerceAtLeast(1)
+                            syllableCount = estSyllables.coerceAtLeast(1),
+                            inflectionCurveJson = updatedCurve
                         )
                     )
                 }
@@ -377,6 +457,20 @@ private fun EditSegmentDialog(
             }
         }
     )
+
+    if (showNavarasaPicker) {
+        NavarasaEmotionPickerDialog(
+            initialEmotion = selectedEmotion,
+            title = "Cue Vocal Emotion (36 Navarasas)",
+            onDismiss = { showNavarasaPicker = false },
+            onSelectEmotion = { picked ->
+                selectedEmotion = picked
+                pitchScale = picked.defaultPitch
+                speakingRate = picked.defaultSpeed
+                showNavarasaPicker = false
+            }
+        )
+    }
 }
 
 @Composable

@@ -68,11 +68,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import com.example.domain.model.DubEngineMode
 import com.example.domain.model.formatTimestampMs
 import com.example.media.ActiveAudioTrack
 import com.example.media.ExportState
 import com.example.ui.components.AudioWaveformVisualizer
+import com.example.ui.components.BatchStudioMasterCard
 import com.example.ui.components.DialogueCueCard
+import com.example.ui.components.NeuralEngineTuningCard
+import com.example.ui.components.WordPitchCurveEditorCard
 import com.example.ui.viewmodel.DubProjectViewModel
 import com.example.ui.viewmodel.PipelineUiState
 
@@ -89,6 +93,8 @@ fun PlayerLabScreen(
     val pipelineState by viewModel.pipelineState.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val modulation by viewModel.modulationState.collectAsStateWithLifecycle()
+    val neuralTuning by viewModel.neuralTuning.collectAsStateWithLifecycle()
+    val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
 
     val currentProject = project ?: return
@@ -386,6 +392,49 @@ fun PlayerLabScreen(
                             }
                         }
                     }
+                } else if (pipelineState is PipelineUiState.Error) {
+                    val err = pipelineState as PipelineUiState.Error
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                Text(
+                                    text = err.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(onClick = { viewModel.dismissPipelineError() }) {
+                                    Text("Dismiss")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Master Batch-to-All Studio Controls (Top of Studio Lab)
+                if (segments.isNotEmpty()) {
+                    item {
+                        BatchStudioMasterCard(
+                            totalCueCount = segments.size,
+                            selectedGlobalVoice = selectedVoicePersona,
+                            isBusy = pipelineState is PipelineUiState.Working,
+                            onSelectGlobalVoice = viewModel::selectVoicePersona,
+                            onApplyVoiceToAll = viewModel::applyVoiceToAllCues,
+                            onApplyEmotionToAll = viewModel::applyEmotionToAllCues,
+                            onApplyPitchToAll = viewModel::applyPitchToAllCues,
+                            onApplySpeedToAll = viewModel::applySpeedToAllCues,
+                            onApplyContourToAll = viewModel::applyContourToAllCues,
+                            onReRenderAll = viewModel::reRenderWithActiveTuning
+                        )
+                    }
                 }
 
                 // Real-Time Voice & Lip-Timing Modulation Lab
@@ -437,6 +486,37 @@ fun PlayerLabScreen(
                             )
                         }
                     }
+                }
+
+                // Word-by-Word Audio Track Pitch & Inflection Curve Editor
+                if (segments.isNotEmpty()) {
+                    item {
+                        WordPitchCurveEditorCard(
+                            segments = segments,
+                            activePositionMs = playbackState.currentPositionMs,
+                            isBusy = pipelineState is PipelineUiState.Working,
+                            onSelectCueSeek = { ms -> viewModel.seekTo(ms) },
+                            onSaveCurve = { segId, points, reRender ->
+                                viewModel.saveSegmentWordCurve(
+                                    segmentId = segId,
+                                    points = points,
+                                    reRenderAfterSave = reRender
+                                )
+                            }
+                        )
+                    }
+                }
+
+                // Neural Engine Timber Fine-Tuning (Anti-Robotic Acoustic Matching)
+                item {
+                    NeuralEngineTuningCard(
+                        tuning = neuralTuning,
+                        isColabMode = currentProject.engineMode == DubEngineMode.COLAB_GPU_PRO.name,
+                        isBusy = pipelineState is PipelineUiState.Working,
+                        onUpdateTuning = viewModel::updateNeuralTuning,
+                        onApplyPreset = viewModel::applyNeuralTuningPreset,
+                        onReRenderWithTuning = viewModel::reRenderWithActiveTuning
+                    )
                 }
 
                 // Synced Emotion Cue Timeline

@@ -7,7 +7,13 @@ import com.example.data.local.DialogueSegmentEntity
 import com.example.domain.model.DubLanguage
 import com.example.domain.model.EmotionTag
 import com.example.domain.model.ModulationSettings
+import com.example.domain.model.NeuralEngineTuning
+import com.example.domain.model.RasaCategory
 import com.example.domain.model.StudioVoicePersona
+import com.example.domain.model.WordContourShape
+import com.example.domain.model.WordInflectionEffect
+import com.example.domain.model.WordInflectionPoint
+import com.example.domain.model.decodeWordInflections
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -37,6 +43,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -55,11 +62,11 @@ private val RATE_REGEX = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
 private val FALLBACK_STATUS_REGEX = Regex("\\b(?:404|429|503|504)\\b")
 
 /**
- * Synthesizes expressive, cinema-quality multi-speaker dubbed speech using Gemini Neural TTS
+ * Synthesizes expressive multi-speaker dubbed speech using Gemini Neural TTS
  * (`gemini-3.1-flash-tts-preview` with `gemini-3.8-flash-tts` failover) at 24 kHz studio clarity.
- * Avoids robotic system TTS pitch-warping, matches speaker gender/timbre to studio voices,
- * uses inter-dialogue silence gaps before applying gentle phase-locked WSOLA if needed,
- * and mixes a sample-accurate 24 kHz master WAV aligned to original video timestamps.
+ * Applies word-level inflection prompts ([shouting], [scared], [whispers], [slowly]),
+ * smooth sample-level loudness & tremor/breath envelopes, and artifact-free biquad timber
+ * shaping (warmth, air presence, anti-fizz formant preservation) without robotic pitch warping.
  */
 class OnDeviceDubSynthesizer(private val context: Context) {
 
@@ -71,6 +78,7 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         speakerBasePitchHz: Float,
         modulation: ModulationSettings,
         preferredVoice: StudioVoicePersona = StudioVoicePersona.AUTO,
+        neuralTuning: NeuralEngineTuning = NeuralEngineTuning(),
         onSegmentProgress: (completed: Int, total: Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val outputDir = File(context.filesDir, "dubs").apply { mkdirs() }
@@ -103,18 +111,28 @@ class OnDeviceDubSynthesizer(private val context: Context) {
                 }
 
                 val emotion = EmotionTag.fromRaw(segment.emotion)
-                val cacheKey = "${voiceName}_${targetLanguage.isoCode}_${emotion.name}_${(segment.speakingRate * 10).toInt()}_${(segment.energyLevel * 10).toInt()}_${cleanText.hashCode()}"
+                val wordCurve = decodeWordInflections(
+                    json = segment.inflectionCurveJson,
+                    fallbackText = cleanText,
+                    fallbackEmotion = emotion,
+                    fallbackPitch = segment.pitchScale,
+                    fallbackEnergy = segment.energyLevel,
+                    fallbackSpeed = segment.speakingRate
+                )
+                val expressiveText = buildInflectedTtsPrompt(
+                    cleanText = cleanText,
+                    emotion = emotion,
+                    speakingRate = segment.speakingRate,
+                    energyLevel = segment.energyLevel,
+                    wordCurve = wordCurve
+                )
+
+                val cacheKey = "${voiceName}_${targetLanguage.isoCode}_${expressiveText.hashCode()}"
                 val cachedWav = File(cacheDir, "cue_${index}_${cacheKey}.wav")
 
                 val rawAudio24k = if (cachedWav.exists() && cachedWav.length() > 44) {
                     readWavMonoFloat(cachedWav.readBytes())
                 } else {
-                    val expressiveText = buildExpressiveTtsPrompt(
-                        cleanText = cleanText,
-                        emotion = emotion,
-                        speakingRate = segment.speakingRate,
-                        energyLevel = segment.energyLevel
-                    )
                     val generatedBytes = synthesizeWithGeminiNeuralTts(
                         expressiveText = expressiveText,
                         cleanText = cleanText,
@@ -132,6 +150,11 @@ class OnDeviceDubSynthesizer(private val context: Context) {
 
                 if (rawAudio24k.isNotEmpty()) {
                     val trimmed = trimSilence(rawAudio24k)
+                    val (warped, wordBounds) = applyVariableWordSpeedWsola(
+                        input = trimmed,
+                        wordCurve = wordCurve,
+                        segmentSpeed = segment.speakingRate
+                    )
                     val nextStartMs = segments.getOrNull(index + 1)?.startMs ?: totalDurationMs
                     val breathingEndMs = minOf(
                         totalDurationMs,
@@ -140,19 +163,28 @@ class OnDeviceDubSynthesizer(private val context: Context) {
                     val availableWindowMs = (breathingEndMs - segment.startMs).coerceAtLeast(400L)
                     val maxAllowedSamples = ((availableWindowMs / 1000.0) * OUTPUT_SAMPLE_RATE).toInt()
 
-                    val fitted = if (trimmed.size > (maxAllowedSamples * 1.08).toInt() && maxAllowedSamples > 1200) {
-                        val minStretchedSamples = (trimmed.size / 1.28).toInt()
+                    val (fitted, fittedBounds) = if (warped.size > (maxAllowedSamples * 1.08).toInt() && maxAllowedSamples > 1200) {
+                        val minStretchedSamples = (warped.size / 1.28).toInt()
                         val targetLen = maxOf(maxAllowedSamples, minStretchedSamples)
-                        wsolaTimeCompress(trimmed, targetLen).copyOf(minOf(maxAllowedSamples, targetLen))
+                        val compressed = wsolaTimeCompress(warped, targetLen).copyOf(minOf(maxAllowedSamples, targetLen))
+                        val scale = compressed.size.toFloat() / warped.size.coerceAtLeast(1)
+                        val rescaled = wordBounds.map { (s, e) ->
+                            (s * scale).toInt().coerceIn(0, compressed.size) to
+                                (e * scale).toInt().coerceIn(0, compressed.size)
+                        }
+                        compressed to rescaled
                     } else {
-                        trimmed
+                        warped to wordBounds
                     }
 
-                    val processed = applyNaturalDynamics(
+                    val processed = applyCurveAndTimberShaping(
                         samples = fitted,
                         throatDepth = modulation.throatDepth,
                         energyLevel = segment.energyLevel,
-                        isWhisper = emotion == EmotionTag.WHISPER
+                        emotion = emotion,
+                        wordCurve = wordCurve,
+                        wordBounds = fittedBounds,
+                        tuning = neuralTuning
                     )
 
                     val startSample = (((segment.startMs + modulation.lipOffsetMs)
@@ -184,6 +216,11 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         preferredVoice: StudioVoicePersona,
         speakerIndex: Int
     ): String {
+        // Explicit per-cue voice override (e.g., user chose Charon or Kore on this specific cue)
+        StudioVoicePersona.fromRaw(speakerId)?.let { explicit ->
+            return explicit.apiVoiceName
+        }
+
         if (preferredVoice != StudioVoicePersona.AUTO) {
             return preferredVoice.apiVoiceName
         }
@@ -236,23 +273,69 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         return false
     }
 
-    private fun buildExpressiveTtsPrompt(
+    private fun buildInflectedTtsPrompt(
         cleanText: String,
         emotion: EmotionTag,
         speakingRate: Float,
-        energyLevel: Float
+        energyLevel: Float,
+        wordCurve: List<WordInflectionPoint>
     ): String {
-        val tags = buildList {
-            when (emotion) {
-                EmotionTag.WHISPER -> add("[whispers]")
-                EmotionTag.ANGRY -> add(if (energyLevel >= 0.85f) "[shouting]" else "[angry]")
-                EmotionTag.INTENSE -> add(if (energyLevel >= 0.88f) "[shouting]" else "[intense]")
-                EmotionTag.DRAMATIC -> add("[dramatically]")
-                EmotionTag.SAD -> add("[sad]")
-                EmotionTag.HAPPY -> add("[excited]")
-                EmotionTag.NEUTRAL -> if (energyLevel <= 0.42f) add("[softly]")
+        val hasPerWordContrast = wordCurve.any {
+            it.effect != WordInflectionEffect.NATURAL ||
+                it.endEffect != it.effect ||
+                it.contourShape != WordContourShape.STEADY ||
+                it.pitchMultiplier >= 1.15f ||
+                it.pitchMultiplier <= 0.85f ||
+                it.loudness <= 0.45f
+        }
+
+        if (wordCurve.isNotEmpty() && hasPerWordContrast) {
+            val sb = StringBuilder()
+            emotion.ttsTag?.let { baseTag ->
+                sb.append(baseTag).append(' ')
             }
-            if (speakingRate <= 0.84f && emotion != EmotionTag.WHISPER) {
+            var lastTag: String? = emotion.ttsTag
+            wordCurve.forEachIndexed { idx, pt ->
+                val resolvedStartTag = when {
+                    pt.effect.ttsTag != null -> pt.effect.ttsTag
+                    pt.pitchMultiplier >= 1.16f && pt.loudness >= 0.85f -> "[shouting]"
+                    pt.loudness <= 0.42f -> "[whispers]"
+                    pt.pitchMultiplier <= 0.84f || pt.startSpeed <= 0.82f -> "[slowly]"
+                    else -> null
+                }
+                if (idx > 0) {
+                    if (resolvedStartTag != lastTag && resolvedStartTag != null) {
+                        sb.append(", ")
+                    } else {
+                        sb.append(' ')
+                    }
+                }
+                if (resolvedStartTag != null && resolvedStartTag != lastTag) {
+                    sb.append(resolvedStartTag).append(' ')
+                }
+                sb.append(pt.word)
+                lastTag = resolvedStartTag
+
+                // If a single word splits delivery mode between start and tail (e.g. Loud -> Whisper/Fear),
+                // cue the trailing transition on Gemini 3.1 so the tail breathes out naturally.
+                if (pt.contourShape != WordContourShape.STEADY && pt.endEffect != pt.effect && pt.endEffect.ttsTag != null) {
+                    sb.append("... ").append(pt.endEffect.ttsTag)
+                    lastTag = pt.endEffect.ttsTag
+                }
+            }
+            return sb.toString().trim()
+        }
+
+        val tags = buildList {
+            val baseTag = when {
+                emotion == EmotionTag.ANGRY && energyLevel >= 0.88f -> "[shouting]"
+                emotion == EmotionTag.INTENSE && energyLevel >= 0.90f -> "[shouting]"
+                emotion.ttsTag != null -> emotion.ttsTag
+                energyLevel <= 0.42f -> "[softly]"
+                else -> null
+            }
+            if (baseTag != null) add(baseTag)
+            if (speakingRate <= 0.84f && emotion != EmotionTag.WHISPER && baseTag != "[slowly]") {
                 add("[slowly]")
             }
         }
@@ -391,10 +474,6 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         return samples.copyOfRange(safeStart, safeEnd + 1)
     }
 
-    /**
-     * Gentle harmonic-safe WSOLA overlap-add only when dubbed speech significantly overflows
-     * into the next actor's cue window. Keeps 35ms Hann windows at 24 kHz for smooth voice texture.
-     */
     private fun wsolaTimeCompress(input: FloatArray, targetLength: Int): FloatArray {
         val ratio = input.size.toDouble() / targetLength.toDouble()
         if (ratio <= 1.05) return input.copyOf(minOf(input.size, targetLength))
@@ -457,33 +536,206 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         return bestPos
     }
 
-    private fun applyNaturalDynamics(
+    /**
+     * Intra-word variable-speed WSOLA time-warping (pitch-preserving!).
+     * Allows each word to start fast/punchy and slow down into its tail (or vice versa)
+     * following its chosen WordContourShape (Linear, Exponential, S-Curve, Attack-Drop, Rise-Swell).
+     */
+    private fun applyVariableWordSpeedWsola(
+        input: FloatArray,
+        wordCurve: List<WordInflectionPoint>,
+        segmentSpeed: Float
+    ): Pair<FloatArray, List<Pair<Int, Int>>> {
+        val wordCount = wordCurve.size
+        if (input.isEmpty() || wordCount == 0) {
+            return input to emptyList()
+        }
+        val needsWarp = abs(segmentSpeed - 1f) > 0.04f || wordCurve.any {
+            abs(it.startSpeed - 1f) > 0.04f || abs(it.endSpeed - 1f) > 0.04f
+        }
+        if (!needsWarp || input.size < 1600) {
+            val uniformBounds = List(wordCount) { idx ->
+                val s = ((idx.toFloat() / wordCount) * input.size).toInt()
+                val e = (((idx + 1).toFloat() / wordCount) * input.size).toInt()
+                s to e.coerceAtLeast(s + 1)
+            }
+            return input to uniformBounds
+        }
+
+        val winSize = 720 // 30ms at 24kHz
+        val hopOut = 320
+        val hann = FloatArray(winSize) { i ->
+            (0.5 * (1.0 - cos(2.0 * PI * i / (winSize - 1)))).toFloat()
+        }
+
+        // First simulate cursor path to allocate exact output buffer and track per-word sample bounds
+        val maxEstOut = (input.size * 1.65).toInt() + winSize
+        val outList = FloatArray(maxEstOut)
+        val normList = FloatArray(maxEstOut)
+        val wordStarts = IntArray(wordCount) { -1 }
+        val wordEnds = IntArray(wordCount) { -1 }
+
+        var inPos = 0.0
+        var outPos = 0
+        val maxIn = (input.size - winSize).coerceAtLeast(0)
+
+        while (inPos < maxIn && outPos + winSize < maxEstOut) {
+            val globalFrac = (inPos / input.size.coerceAtLeast(1)).toFloat().coerceIn(0f, 0.9999f)
+            val wordPos = globalFrac * wordCount
+            val wIdx = wordPos.toInt().coerceIn(0, wordCount - 1)
+            val localT = (wordPos - wIdx).coerceIn(0f, 1f)
+            val pt = wordCurve[wIdx]
+            val u = pt.contourShape.eval(localT)
+            val localSpeed = ((pt.startSpeed * (1f - u) + pt.endSpeed * u) * segmentSpeed)
+                .coerceIn(0.62f, 1.50f)
+
+            if (wordStarts[wIdx] < 0) wordStarts[wIdx] = outPos
+            wordEnds[wIdx] = outPos + winSize
+
+            val nominalIn = inPos.toInt().coerceIn(0, maxIn)
+            val searchStart = (nominalIn - 96).coerceIn(0, maxIn)
+            val searchEnd = (nominalIn + 96).coerceIn(searchStart, maxIn)
+            val bestIn = if (outPos == 0) 0 else findBestOverlapOffset(
+                input, outList, outPos, searchStart, searchEnd, hopOut
+            )
+
+            for (i in 0 until winSize) {
+                val w = hann[i]
+                outList[outPos + i] += input[bestIn + i] * w
+                normList[outPos + i] += w
+            }
+
+            outPos += hopOut
+            inPos += hopOut * localSpeed
+        }
+
+        val finalLen = (outPos + winSize - hopOut).coerceIn(1, maxEstOut)
+        val out = FloatArray(finalLen) { i ->
+            if (normList[i] > 0.001f) outList[i] / normList[i] else outList[i]
+        }
+
+        val bounds = List(wordCount) { idx ->
+            val s = if (wordStarts[idx] >= 0) wordStarts[idx].coerceIn(0, finalLen - 1) else ((idx.toFloat() / wordCount) * finalLen).toInt()
+            val e = if (wordEnds[idx] >= 0) wordEnds[idx].coerceIn(s + 1, finalLen) else (((idx + 1).toFloat() / wordCount) * finalLen).toInt().coerceAtLeast(s + 1)
+            s to e
+        }
+        return out to bounds
+    }
+
+    /**
+     * Organic, zero-robotic DSP shaping:
+     * 1. RMS loudness leveling.
+     * 2. Sub-word shaped loudness, fear breath-tremor (5.8 Hz), & whisper aspiration (start -> end via WordContourShape).
+     * 3. Biquad Warmth Low-Shelf (~175 Hz), Crisp Air Presence (~3.2 kHz), and anti-fizz HF smoothing.
+     */
+    private fun applyCurveAndTimberShaping(
         samples: FloatArray,
         throatDepth: Float,
         energyLevel: Float,
-        isWhisper: Boolean
+        emotion: EmotionTag,
+        wordCurve: List<WordInflectionPoint>,
+        wordBounds: List<Pair<Int, Int>>,
+        tuning: NeuralEngineTuning
     ): FloatArray {
         if (samples.isEmpty()) return samples
+
+        val isWhisperEmotion = emotion == EmotionTag.WHISPER ||
+            emotion == EmotionTag.PARANOID ||
+            emotion == EmotionTag.BREATHLESS
+        val isFearRasa = emotion.rasa == RasaCategory.BHAYANAKA || emotion == EmotionTag.WEEPING
+
         var sumSq = 0.0
         for (s in samples) sumSq += s * s
         val rms = sqrt(sumSq / samples.size).toFloat().coerceAtLeast(0.01f)
-        val desiredRms = if (isWhisper) 0.14f else (0.19f + energyLevel * 0.06f)
+        val desiredRms = if (isWhisperEmotion) 0.14f else (0.19f + energyLevel * 0.06f)
         val levelGain = (desiredRms / rms).coerceIn(0.65f, 1.55f)
 
-        val out = FloatArray(samples.size)
-        if (throatDepth <= 0.05f) {
-            for (i in samples.indices) {
-                out[i] = samples[i] * levelGain
+        val out = FloatArray(samples.size) { samples[it] * levelGain }
+
+        // Per-word + intra-word contour modulation (start -> end loudness, fear tremor, whisper air)
+        if (wordCurve.isNotEmpty() && tuning.prosodyStrength > 0.05f) {
+            val prosodyScale = tuning.prosodyStrength.coerceIn(0f, 1.5f)
+            val wordCount = wordCurve.size
+            var noisePrev = 0f
+            var lcg = 0x5DEECE66DL
+            var envFollower = 0f
+            var wCursor = 0
+
+            for (i in out.indices) {
+                while (wCursor < wordCount - 1 && wordCursorEnd(wordBounds, wCursor, wordCount, out.size) <= i) {
+                    wCursor++
+                }
+                val (wStart, wEnd) = if (wCursor in wordBounds.indices) {
+                    wordBounds[wCursor]
+                } else {
+                    val s = ((wCursor.toFloat() / wordCount) * out.size).toInt()
+                    val e = (((wCursor + 1).toFloat() / wordCount) * out.size).toInt()
+                    s to e.coerceAtLeast(s + 1)
+                }
+
+                val span = (wEnd - wStart).coerceAtLeast(1)
+                val localT = ((i - wStart).toFloat() / span).coerceIn(0f, 1f)
+                val pt = wordCurve[wCursor]
+                val u = pt.contourShape.eval(localT)
+
+                val interpLoud = pt.loudness * (1f - u) + pt.endLoudness * u
+                val targetGain = 1f + ((interpLoud / 0.80f) - 1f) * 0.58f * prosodyScale
+
+                val startFear = if (pt.effect == WordInflectionEffect.FEAR_TREMOR || isFearRasa) 1f else 0f
+                val endFear = if (pt.endEffect == WordInflectionEffect.FEAR_TREMOR || isFearRasa) 1f else 0f
+                val fearWeight = (startFear * (1f - u) + endFear * u).coerceIn(0f, 1f)
+
+                val tremorGain = if (fearWeight > 0.05f) {
+                    1f + 0.13f * fearWeight * prosodyScale * sin(2.0 * PI * 5.8 * i / OUTPUT_SAMPLE_RATE).toFloat()
+                } else {
+                    1f
+                }
+
+                var sig = out[i] * targetGain.coerceIn(0.32f, 1.60f) * tremorGain
+                envFollower = envFollower * 0.992f + abs(sig) * 0.008f
+
+                val startBreath = when (pt.effect) {
+                    WordInflectionEffect.WHISPER_DROP -> tuning.breathTexture * 0.24f
+                    WordInflectionEffect.FEAR_TREMOR -> tuning.breathTexture * 0.12f
+                    else -> if (isWhisperEmotion) tuning.breathTexture * 0.18f else 0f
+                }
+                val endBreath = when (pt.endEffect) {
+                    WordInflectionEffect.WHISPER_DROP -> tuning.breathTexture * 0.24f
+                    WordInflectionEffect.FEAR_TREMOR -> tuning.breathTexture * 0.12f
+                    else -> if (isWhisperEmotion) tuning.breathTexture * 0.18f else 0f
+                }
+                val breathAmt = startBreath * (1f - u) + endBreath * u
+
+                if (breathAmt > 0.005f && envFollower > 0.006f) {
+                    lcg = (lcg * 6364136223846793005L + 1442695040888963407L)
+                    val white = ((lcg ushr 33).toInt() / 2147483648f) - 0.5f
+                    val air = white - noisePrev
+                    noisePrev = white * 0.65f
+                    sig += air * breathAmt * (envFollower * 2.2f).coerceAtMost(0.45f)
+                }
+                out[i] = sig
             }
-        } else {
-            val alpha = (2.0 * PI * 180.0 / OUTPUT_SAMPLE_RATE).toFloat().coerceIn(0.01f, 0.25f)
-            var lowState = 0f
-            val bassBoost = (throatDepth * 0.55f).coerceIn(0f, 0.65f)
-            for (i in samples.indices) {
-                val x = samples[i]
-                lowState += alpha * (x - lowState)
-                out[i] = (x + bassBoost * lowState) * levelGain
-            }
+        }
+
+        // Biquad / 1st-order zero-artifact Timber Shaping: Warmth + Air Presence + Anti-Fizz
+        val warmthAmount = maxOf(throatDepth * 0.55f, tuning.timbreWarmth * 0.42f).coerceIn(0f, 0.75f)
+        val airAmount = (tuning.airPresence * 0.30f).coerceIn(0f, 0.35f)
+        val antiFizzAlpha = (0.35f + (1f - tuning.formantPreserve) * 0.60f).coerceIn(0.35f, 0.95f)
+
+        val lowAlpha = (2.0 * PI * 175.0 / OUTPUT_SAMPLE_RATE).toFloat().coerceIn(0.01f, 0.22f)
+        val highCutAlpha = (2.0 * PI * 3200.0 / OUTPUT_SAMPLE_RATE).toFloat().coerceIn(0.15f, 0.70f)
+        var lowState = 0f
+        var midState = 0f
+        var smoothState = 0f
+
+        for (i in out.indices) {
+            val x = out[i]
+            lowState += lowAlpha * (x - lowState)
+            midState += highCutAlpha * (x - midState)
+            val highs = x - midState
+            val shaped = x + (warmthAmount * lowState) + (airAmount * highs)
+            smoothState += antiFizzAlpha * (shaped - smoothState)
+            out[i] = smoothState
         }
 
         val fadeSamples = minOf((OUTPUT_SAMPLE_RATE * 0.014f).toInt(), out.size / 4)
@@ -494,6 +746,14 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         }
         return out
     }
+
+    private fun wordCursorEnd(
+        wordBounds: List<Pair<Int, Int>>,
+        idx: Int,
+        wordCount: Int,
+        totalSize: Int
+    ): Int = wordBounds.getOrNull(idx)?.second
+        ?: (((idx + 1).toFloat() / wordCount.coerceAtLeast(1)) * totalSize).toInt()
 
     private fun mixIntoMaster(master: FloatArray, segment: FloatArray, startSample: Int) {
         if (master.isEmpty() || segment.isEmpty()) return

@@ -27,7 +27,18 @@ enum class StudioVoicePersona(
     KORE("Kore", "Warm Firm Female", "Kore"),
     AOEDE("Aoede", "Breezy Natural Female", "Aoede"),
     LEDA("Leda", "Bright Youthful Female", "Leda"),
-    ZEPHYR("Zephyr", "Clear Expressive Voice", "Zephyr")
+    ZEPHYR("Zephyr", "Clear Expressive Voice", "Zephyr");
+
+    companion object {
+        fun fromRaw(raw: String): StudioVoicePersona? {
+            val clean = raw.trim()
+            return entries.firstOrNull {
+                it != AUTO && (it.name.equals(clean, ignoreCase = true) ||
+                    it.apiVoiceName.equals(clean, ignoreCase = true) ||
+                    it.displayName.equals(clean, ignoreCase = true))
+            }
+        }
+    }
 }
 
 enum class ProjectStatus(val label: String) {
@@ -39,21 +50,92 @@ enum class ProjectStatus(val label: String) {
     FAILED("Failed")
 }
 
-enum class EmotionTag(val label: String) {
-    NEUTRAL("Neutral"),
-    INTENSE("Intense"),
-    ANGRY("Fierce"),
-    WHISPER("Whisper"),
-    HAPPY("Upbeat"),
-    SAD("Somber"),
-    DRAMATIC("Dramatic");
+enum class RasaCategory(val title: String, val subtitle: String) {
+    SHANTA("Shanta", "Calm & Stoic"),
+    SHRINGARA("Shringara", "Love & Whisper"),
+    HASYA("Hasya", "Joy & Satire"),
+    KARUNA("Karuna", "Sorrow & Grief"),
+    RAUDRA("Raudra", "Fury & Wrath"),
+    VEERA("Veera", "Heroic & Bold"),
+    BHAYANAKA("Bhayanaka", "Fear & Panic"),
+    BIBHATSA("Bibhatsa", "Scorn & Disgust"),
+    ADBHUTA("Adbhuta", "Wonder & Drama")
+}
+
+/**
+ * 36 Nuanced Vocal Emotions (4 acting shades per Navarasa).
+ */
+enum class EmotionTag(
+    val label: String,
+    val rasa: RasaCategory,
+    val ttsTag: String?,
+    val defaultPitch: Float = 1.0f,
+    val defaultEnergy: Float = 0.78f,
+    val defaultSpeed: Float = 1.0f
+) {
+    // 1. Shanta (Calm / Composed)
+    NEUTRAL("Neutral", RasaCategory.SHANTA, null, 1.0f, 0.72f, 1.0f),
+    SERENE("Serene", RasaCategory.SHANTA, "[calmly]", 0.96f, 0.62f, 0.92f),
+    STOIC("Stoic", RasaCategory.SHANTA, "[steadily]", 0.90f, 0.75f, 0.94f),
+    MEDITATIVE("Meditative", RasaCategory.SHANTA, "[softly]", 0.88f, 0.50f, 0.84f),
+
+    // 2. Shringara (Love / Intimacy)
+    WHISPER("Whisper", RasaCategory.SHRINGARA, "[whispers]", 0.94f, 0.36f, 0.86f),
+    TENDER("Tender", RasaCategory.SHRINGARA, "[warmly]", 0.97f, 0.58f, 0.90f),
+    ROMANTIC("Romantic", RasaCategory.SHRINGARA, "[affectionately]", 0.98f, 0.64f, 0.91f),
+    YEARNING("Yearning", RasaCategory.SHRINGARA, "[sighs]", 0.95f, 0.54f, 0.86f),
+
+    // 3. Hasya (Joy / Humor / Satire)
+    HAPPY("Upbeat", RasaCategory.HASYA, "[cheerfully]", 1.08f, 0.86f, 1.06f),
+    PLAYFUL("Playful", RasaCategory.HASYA, "[playfully]", 1.10f, 0.84f, 1.08f),
+    GIGGLING("Giggling", RasaCategory.HASYA, "[laughing]", 1.14f, 0.88f, 1.12f),
+    SARCASTIC("Sarcastic", RasaCategory.HASYA, "[sarcastically]", 1.02f, 0.74f, 0.95f),
+
+    // 4. Karuna (Sorrow / Grief)
+    SAD("Somber", RasaCategory.KARUNA, "[sadly]", 0.89f, 0.52f, 0.86f),
+    HEARTBROKEN("Heartbroken", RasaCategory.KARUNA, "[sorrowfully]", 0.86f, 0.48f, 0.82f),
+    WEEPING("Weeping", RasaCategory.KARUNA, "[crying]", 0.94f, 0.44f, 0.80f),
+    NOSTALGIC("Nostalgic", RasaCategory.KARUNA, "[wistfully]", 0.93f, 0.55f, 0.88f),
+
+    // 5. Raudra (Fury / Wrath)
+    ANGRY("Fierce", RasaCategory.RAUDRA, "[angrily]", 1.08f, 0.94f, 1.06f),
+    RAGE_SHOUT("Rage Shout", RasaCategory.RAUDRA, "[shouting]", 1.20f, 1.00f, 1.14f),
+    VENOMOUS("Venomous", RasaCategory.RAUDRA, "[coldly]", 0.92f, 0.86f, 0.92f),
+    SNARLING("Snarling", RasaCategory.RAUDRA, "[growling]", 0.84f, 0.92f, 0.96f),
+
+    // 6. Veera (Heroic / Courage)
+    INTENSE("Intense", RasaCategory.VEERA, "[intensely]", 1.06f, 0.92f, 1.04f),
+    COMMANDING("Commanding", RasaCategory.VEERA, "[authoritatively]", 0.92f, 0.94f, 0.96f),
+    TRIUMPHANT("Triumphant", RasaCategory.VEERA, "[excited]", 1.12f, 0.96f, 1.08f),
+    DEFIANT("Defiant", RasaCategory.VEERA, "[firmly]", 1.03f, 0.90f, 0.98f),
+
+    // 7. Bhayanaka (Fear / Panic)
+    TERRIFIED("Terrified", RasaCategory.BHAYANAKA, "[scared]", 1.12f, 0.62f, 1.04f),
+    TREMBLING("Trembling", RasaCategory.BHAYANAKA, "[nervously]", 1.03f, 0.48f, 0.88f),
+    PANICKED("Panicked", RasaCategory.BHAYANAKA, "[panicking]", 1.18f, 0.88f, 1.22f),
+    PARANOID("Paranoid", RasaCategory.BHAYANAKA, "[whispers]", 1.04f, 0.42f, 1.08f),
+
+    // 8. Bibhatsa (Disgust / Scorn)
+    DISGUSTED("Disgusted", RasaCategory.BIBHATSA, "[disgusted]", 0.91f, 0.76f, 0.92f),
+    MOCKING("Mocking", RasaCategory.BIBHATSA, "[mockingly]", 1.07f, 0.78f, 0.98f),
+    BITTER("Bitter", RasaCategory.BIBHATSA, "[bitterly]", 0.88f, 0.74f, 0.90f),
+    COLD_SCORN("Cold Scorn", RasaCategory.BIBHATSA, "[scornfully]", 0.90f, 0.70f, 0.88f),
+
+    // 9. Adbhuta (Wonder / Drama)
+    DRAMATIC("Dramatic", RasaCategory.ADBHUTA, "[dramatically]", 1.04f, 0.88f, 0.94f),
+    AWE_STRUCK("Awe-Struck", RasaCategory.ADBHUTA, "[amazed]", 1.09f, 0.76f, 0.90f),
+    BREATHLESS("Breathless", RasaCategory.ADBHUTA, "[gasps]", 1.10f, 0.60f, 1.16f),
+    MYSTERIOUS("Mysterious", RasaCategory.ADBHUTA, "[mysteriously]", 0.92f, 0.54f, 0.85f);
 
     companion object {
         fun fromRaw(raw: String): EmotionTag {
             val normalized = raw.trim().uppercase(Locale.US)
-            return entries.firstOrNull { it.name == normalized || it.label.uppercase(Locale.US) == normalized }
-                ?: NEUTRAL
+            return entries.firstOrNull {
+                it.name == normalized || it.label.uppercase(Locale.US) == normalized
+            } ?: NEUTRAL
         }
+
+        fun byRasa(rasa: RasaCategory): List<EmotionTag> = entries.filter { it.rasa == rasa }
     }
 }
 
@@ -95,6 +177,263 @@ data class ModulationSettings(
     val bgmBalance: Float = 0.35f,
     val lipOffsetMs: Int = 0
 )
+
+enum class NeuralTuningPreset(
+    val displayName: String,
+    val tuning: NeuralEngineTuning
+) {
+    NATURAL_CINEMA(
+        "Natural Cinema",
+        NeuralEngineTuning(
+            timbreWarmth = 0.25f,
+            airPresence = 0.35f,
+            breathTexture = 0.20f,
+            prosodyStrength = 0.80f,
+            formantPreserve = 0.85f,
+            cloneDiffusionSteps = 32,
+            f0Conditioning = true
+        )
+    ),
+    WARM_BARITONE(
+        "Warm Baritone",
+        NeuralEngineTuning(
+            timbreWarmth = 0.65f,
+            airPresence = 0.22f,
+            breathTexture = 0.16f,
+            prosodyStrength = 0.75f,
+            formantPreserve = 0.90f,
+            cloneDiffusionSteps = 35,
+            f0Conditioning = true
+        )
+    ),
+    CRISP_NARRATOR(
+        "Crisp Narrator",
+        NeuralEngineTuning(
+            timbreWarmth = 0.15f,
+            airPresence = 0.68f,
+            breathTexture = 0.12f,
+            prosodyStrength = 0.65f,
+            formantPreserve = 0.88f,
+            cloneDiffusionSteps = 30,
+            f0Conditioning = true
+        )
+    ),
+    INTIMATE_WHISPER(
+        "Intimate Whisper",
+        NeuralEngineTuning(
+            timbreWarmth = 0.38f,
+            airPresence = 0.52f,
+            breathTexture = 0.72f,
+            prosodyStrength = 1.05f,
+            formantPreserve = 0.85f,
+            cloneDiffusionSteps = 36,
+            f0Conditioning = true
+        )
+    ),
+    DRAMATIC_ACTION(
+        "Dramatic Action",
+        NeuralEngineTuning(
+            timbreWarmth = 0.42f,
+            airPresence = 0.58f,
+            breathTexture = 0.28f,
+            prosodyStrength = 1.25f,
+            formantPreserve = 0.80f,
+            cloneDiffusionSteps = 36,
+            f0Conditioning = true
+        )
+    )
+}
+
+data class NeuralEngineTuning(
+    val timbreWarmth: Float = 0.25f,
+    val airPresence: Float = 0.35f,
+    val breathTexture: Float = 0.20f,
+    val prosodyStrength: Float = 0.80f,
+    val formantPreserve: Float = 0.85f,
+    val cloneDiffusionSteps: Int = 32,
+    val f0Conditioning: Boolean = true
+)
+
+enum class WordInflectionEffect(val label: String, val ttsTag: String?) {
+    NATURAL("Natural", null),
+    LOUD_PEAK("Loud Peak", "[shouting]"),
+    FEAR_TREMOR("Fear Tremor", "[scared]"),
+    WHISPER_DROP("Whisper", "[whispers]"),
+    SLOW_HEAVY("Slow Heavy", "[slowly]");
+
+    companion object {
+        fun fromRaw(raw: String): WordInflectionEffect {
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: NATURAL
+        }
+    }
+}
+
+enum class WordContourShape(val label: String, val hint: String) {
+    STEADY("Steady", "Same mode & speed across word"),
+    LINEAR("Linear", "Straight ramp start -> end"),
+    EXPONENTIAL("Exponential", "Accelerating curve shift"),
+    S_CURVE("S-Curve", "Smooth cinematic ease"),
+    ATTACK_DROP("Punch -> Drop", "1st syllable fast/loud, tail slow"),
+    RISE_SWELL("Slow -> Surge", "Slow start surging into peak");
+
+    companion object {
+        fun fromRaw(raw: String): WordContourShape =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: STEADY
+    }
+
+    fun eval(tRaw: Float): Float {
+        val t = tRaw.coerceIn(0f, 1f)
+        return when (this) {
+            STEADY -> 0f
+            LINEAR -> t
+            EXPONENTIAL -> t * t * kotlin.math.sqrt(t.toDouble()).toFloat()
+            S_CURVE -> t * t * (3f - 2f * t)
+            ATTACK_DROP -> {
+                val inv = 1f - t
+                1f - inv * inv * inv
+            }
+            RISE_SWELL -> t * t * t
+        }
+    }
+}
+
+data class WordInflectionPoint(
+    val wordIndex: Int,
+    val word: String,
+    val pitchMultiplier: Float = 1.0f,
+    val endPitchMultiplier: Float = pitchMultiplier,
+    val loudness: Float = 0.80f,
+    val endLoudness: Float = loudness,
+    val startSpeed: Float = 1.0f,
+    val endSpeed: Float = startSpeed,
+    val effect: WordInflectionEffect = WordInflectionEffect.NATURAL,
+    val endEffect: WordInflectionEffect = effect,
+    val contourShape: WordContourShape = WordContourShape.STEADY
+)
+
+fun buildDefaultWordInflections(
+    text: String,
+    emotion: EmotionTag,
+    basePitch: Float,
+    baseEnergy: Float,
+    baseSpeed: Float = 1.0f
+): List<WordInflectionPoint> {
+    val words = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (words.isEmpty()) return emptyList()
+    val defaultEffect = when (emotion.rasa) {
+        RasaCategory.RAUDRA, RasaCategory.VEERA ->
+            if (baseEnergy >= 0.86f || emotion == EmotionTag.RAGE_SHOUT) WordInflectionEffect.LOUD_PEAK else WordInflectionEffect.NATURAL
+        RasaCategory.SHRINGARA ->
+            if (emotion == EmotionTag.WHISPER) WordInflectionEffect.WHISPER_DROP else WordInflectionEffect.NATURAL
+        RasaCategory.BHAYANAKA -> WordInflectionEffect.FEAR_TREMOR
+        RasaCategory.KARUNA, RasaCategory.BIBHATSA ->
+            if (emotion == EmotionTag.WEEPING || emotion == EmotionTag.HEARTBROKEN) WordInflectionEffect.FEAR_TREMOR else WordInflectionEffect.SLOW_HEAVY
+        RasaCategory.ADBHUTA ->
+            if (emotion == EmotionTag.BREATHLESS) WordInflectionEffect.WHISPER_DROP else WordInflectionEffect.SLOW_HEAVY
+        else -> WordInflectionEffect.NATURAL
+    }
+    val clampedPitch = basePitch.coerceIn(0.70f, 1.35f)
+    val clampedLoud = baseEnergy.coerceIn(0.20f, 1.0f)
+    val clampedSpeed = baseSpeed.coerceIn(0.65f, 1.45f)
+    return words.mapIndexed { idx, w ->
+        val startEff = if (idx == 0 && (emotion == EmotionTag.INTENSE || emotion == EmotionTag.RAGE_SHOUT)) {
+            WordInflectionEffect.LOUD_PEAK
+        } else {
+            defaultEffect
+        }
+        WordInflectionPoint(
+            wordIndex = idx,
+            word = w,
+            pitchMultiplier = clampedPitch,
+            endPitchMultiplier = clampedPitch,
+            loudness = clampedLoud,
+            endLoudness = clampedLoud,
+            startSpeed = clampedSpeed,
+            endSpeed = clampedSpeed,
+            effect = startEff,
+            endEffect = startEff,
+            contourShape = WordContourShape.STEADY
+        )
+    }
+}
+
+fun encodeWordInflections(points: List<WordInflectionPoint>): String {
+    if (points.isEmpty()) return ""
+    val arr = org.json.JSONArray()
+    points.forEach { pt ->
+        arr.put(org.json.JSONObject().apply {
+            put("i", pt.wordIndex)
+            put("w", pt.word)
+            put("p", pt.pitchMultiplier.toDouble())
+            put("ep", pt.endPitchMultiplier.toDouble())
+            put("l", pt.loudness.toDouble())
+            put("el", pt.endLoudness.toDouble())
+            put("ss", pt.startSpeed.toDouble())
+            put("es", pt.endSpeed.toDouble())
+            put("e", pt.effect.name)
+            put("ee", pt.endEffect.name)
+            put("cs", pt.contourShape.name)
+        })
+    }
+    return arr.toString()
+}
+
+fun decodeWordInflections(
+    json: String,
+    fallbackText: String,
+    fallbackEmotion: EmotionTag,
+    fallbackPitch: Float,
+    fallbackEnergy: Float,
+    fallbackSpeed: Float = 1.0f
+): List<WordInflectionPoint> {
+    val currentWords = fallbackText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (currentWords.isEmpty()) return emptyList()
+    if (json.isBlank()) {
+        return buildDefaultWordInflections(fallbackText, fallbackEmotion, fallbackPitch, fallbackEnergy, fallbackSpeed)
+    }
+    return try {
+        val arr = org.json.JSONArray(json)
+        val parsed = (0 until arr.length()).map { idx ->
+            val obj = arr.getJSONObject(idx)
+            val startP = obj.optDouble("p", fallbackPitch.toDouble()).toFloat().coerceIn(0.70f, 1.35f)
+            val startL = obj.optDouble("l", fallbackEnergy.toDouble()).toFloat().coerceIn(0.20f, 1.0f)
+            val startS = obj.optDouble("ss", fallbackSpeed.toDouble()).toFloat().coerceIn(0.65f, 1.45f)
+            val startE = WordInflectionEffect.fromRaw(obj.optString("e", "NATURAL"))
+            WordInflectionPoint(
+                wordIndex = obj.optInt("i", idx),
+                word = obj.optString("w", currentWords.getOrElse(idx) { "" }),
+                pitchMultiplier = startP,
+                endPitchMultiplier = obj.optDouble("ep", startP.toDouble()).toFloat().coerceIn(0.70f, 1.35f),
+                loudness = startL,
+                endLoudness = obj.optDouble("el", startL.toDouble()).toFloat().coerceIn(0.20f, 1.0f),
+                startSpeed = startS,
+                endSpeed = obj.optDouble("es", startS.toDouble()).toFloat().coerceIn(0.65f, 1.45f),
+                effect = startE,
+                endEffect = WordInflectionEffect.fromRaw(obj.optString("ee", startE.name)),
+                contourShape = WordContourShape.fromRaw(obj.optString("cs", "STEADY"))
+            )
+        }
+        currentWords.mapIndexed { idx, word ->
+            val existing = parsed.getOrNull(idx)
+            if (existing != null) existing.copy(wordIndex = idx, word = word)
+            else WordInflectionPoint(
+                wordIndex = idx,
+                word = word,
+                pitchMultiplier = fallbackPitch.coerceIn(0.70f, 1.35f),
+                endPitchMultiplier = fallbackPitch.coerceIn(0.70f, 1.35f),
+                loudness = fallbackEnergy.coerceIn(0.20f, 1.0f),
+                endLoudness = fallbackEnergy.coerceIn(0.20f, 1.0f),
+                startSpeed = fallbackSpeed.coerceIn(0.65f, 1.45f),
+                endSpeed = fallbackSpeed.coerceIn(0.65f, 1.45f),
+                effect = WordInflectionEffect.NATURAL,
+                endEffect = WordInflectionEffect.NATURAL,
+                contourShape = WordContourShape.STEADY
+            )
+        }
+    } catch (_: Exception) {
+        buildDefaultWordInflections(fallbackText, fallbackEmotion, fallbackPitch, fallbackEnergy, fallbackSpeed)
+    }
+}
 
 fun formatTimestampMs(ms: Long): String {
     val safe = ms.coerceAtLeast(0L)

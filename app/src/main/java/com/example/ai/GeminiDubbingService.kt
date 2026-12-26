@@ -70,8 +70,8 @@ class GeminiDubbingService(private val context: Context) {
                         ),
                         "syllableCount" to Schema.integer(description = "Approximate syllable count of dubbedText"),
                         "emotion" to Schema.enumeration(
-                            values = listOf("NEUTRAL", "INTENSE", "ANGRY", "WHISPER", "HAPPY", "SAD", "DRAMATIC"),
-                            description = "Dominant vocal emotion of this segment"
+                            values = EmotionTag.entries.map { it.name },
+                            description = "Dominant vocal Navarasa emotion of this segment (choose from the 36 acting emotions)"
                         ),
                         "pitchScale" to Schema.double(description = "Relative vocal pitch multiplier between 0.75 and 1.30"),
                         "speakingRate" to Schema.double(description = "Relative speaking cadence multiplier between 0.80 and 1.30"),
