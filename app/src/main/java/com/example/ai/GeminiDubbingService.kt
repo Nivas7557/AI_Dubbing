@@ -154,12 +154,14 @@ class GeminiDubbingService(private val context: Context) {
             - Detected natural silence gaps: ${telemetry.detectedPausesCount}
             - Target dubbing language: ${targetLanguage.displayName} (${targetLanguage.localeTag})
 
-            CRITICAL OTT DUBBING RULES:
-            1. Do NOT produce literal word-for-word translation. Write natural, impactful, emotion-preserving ${targetLanguage.displayName} cinema dialogue.
-            2. Identify distinct speakers consistently using speakerId (e.g., "Speaker 1", "Speaker 2") so multiple characters stay separated.
-            3. Match exact timing windows [startMs, endMs] inside 0..${telemetry.durationMs} ms with natural pauses, skipping pure music/song sections.
-            4. Keep syllable pacing aligned to each speaking turn so OTT audio feels tightly synced to on-screen delivery.
-            5. Capture emotional shifts (INTENSE, ANGRY, WHISPER, DRAMATIC, HAPPY, SAD, NEUTRAL), pitchScale (0.75..1.30), speakingRate (0.80..1.30), pauseBeforeMs, and energyLevel (0.2..1.0).
+            CRITICAL OTT DUBBING & BEAT MODULATION RULES:
+            1. Do NOT produce flat literal word-for-word translation. Write natural, impactful, emotion-preserving ${targetLanguage.displayName} cinema dialogue.
+            2. INTRA-SENTENCE PROSODY SPLITTING (CRITICAL): Never lump contrasting vocal deliveries into one flat segment! Whenever a speaker shifts volume, speed, pitch, or emotion inside a line—for example shouting "YOU!" loudly/high and then dropping slowly to "...are scared"—SPLIT it into consecutive micro-beat segments at the exact millisecond change:
+               - Loud/high emphasis beat -> emotion=ANGRY or INTENSE, pitchScale=1.12..1.25, speakingRate=1.05..1.20, energyLevel=0.90..1.0
+               - Slow/soft trailing beat -> emotion=WHISPER or SAD or DRAMATIC, pitchScale=0.80..0.92, speakingRate=0.75..0.88, energyLevel=0.25..0.45, pauseBeforeMs=90..220
+            3. Identify distinct speakers consistently using speakerId with gender/timbre (e.g., "Hero (Male Baritone)", "Speaker 2 (Female)").
+            4. Match exact timing windows [startMs, endMs] inside 0..${telemetry.durationMs} ms with natural pauses, skipping pure music/song sections.
+            5. Keep syllable pacing aligned to each beat and write pure spoken ${targetLanguage.displayName} text with natural punctuation (!, ..., ?) and no bracketed tags.
             6. If the clip has little or no speech, still return at least 1 segment describing or narrating the scene within [0, ${minOf(telemetry.durationMs, 4000L)}].
         """.trimIndent()
 

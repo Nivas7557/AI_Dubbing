@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudDone
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -77,8 +79,12 @@ import com.example.domain.model.ProjectStatus
 import com.example.domain.model.formatTimestampMs
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.example.ui.components.ColabStatusCard
 import com.example.ui.components.StatusPill
 import com.example.ui.viewmodel.ColabConnectionState
@@ -99,6 +105,7 @@ fun HomeScreen(
     val importState by viewModel.importState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var showUsageGuide by remember { mutableStateOf(false) }
 
     LaunchedEffect(importState) {
         if (importState is ImportState.Error) {
@@ -123,6 +130,18 @@ fun HomeScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             CenterAlignedTopAppBar(
+                navigationIcon = {
+                    IconButton(
+                        onClick = { showUsageGuide = true },
+                        modifier = Modifier.testTag("usage_guide_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = "VoxDub Usage Guidelines",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                },
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -334,6 +353,10 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showUsageGuide) {
+        UsageGuideDialog(onDismiss = { showUsageGuide = false })
     }
 }
 
@@ -621,3 +644,61 @@ private fun DashboardMetricTile(
         }
     }
 }
+
+@Composable
+private fun UsageGuideDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "VoxDub Usage Guidelines",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                GuideStepItem(
+                    step = "1. Pick Video & Analyze Beats",
+                    detail = "Tap 'Pick Video to Dub', pick target language (Telugu, Hindi, English, etc.), then tap 'Analyze Emotions & Lip-Timed Script'. Gemini splits dramatic shifts (e.g. shout -> slow whisper) into separate timed micro-beats."
+                )
+                GuideStepItem(
+                    step = "2. Fine-Tune Cues & Emotion",
+                    detail = "Tap the pencil icon on any cue to tweak wording, Emotion (Fierce, Whisper, Dramatic, Sad), Cue Pitch, or Speaking Cadence."
+                )
+                GuideStepItem(
+                    step = "3. Choose Voice Engine",
+                    detail = "• Built-in Gemini Neural Voice: Phone-ready 24 kHz studio actors with beat-level acting tags ([shouting], [whispers], [slowly]). Pick Auto Match or a specific cast voice.\n• Free Colab GPU (1:1 Clone): Extracts a starting voice clip from the original actor's vocals via Demucs, transfers beat prosody with Edge-TTS, and clones their real voice via Seed-VC."
+                )
+                GuideStepItem(
+                    step = "4. Player Lab & Crisp MP4 Export",
+                    detail = "Toggle Original vs AI Dubbed Mix in real time. Keep Live Pitch at 1.00x and Throat Depth at 0% for clearest natural voice, adjust Original BGM %, and tap 'Export Crisp MP4' (saved to Movies/VoxDub)."
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Got It")
+            }
+        }
+    )
+}
+
+@Composable
+private fun GuideStepItem(step: String, detail: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = step,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+

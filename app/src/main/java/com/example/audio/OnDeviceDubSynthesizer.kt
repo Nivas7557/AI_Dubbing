@@ -102,14 +102,22 @@ class OnDeviceDubSynthesizer(private val context: Context) {
                     )
                 }
 
-                val cacheKey = "${voiceName}_${targetLanguage.isoCode}_${cleanText.hashCode()}"
+                val emotion = EmotionTag.fromRaw(segment.emotion)
+                val cacheKey = "${voiceName}_${targetLanguage.isoCode}_${emotion.name}_${(segment.speakingRate * 10).toInt()}_${(segment.energyLevel * 10).toInt()}_${cleanText.hashCode()}"
                 val cachedWav = File(cacheDir, "cue_${index}_${cacheKey}.wav")
 
                 val rawAudio24k = if (cachedWav.exists() && cachedWav.length() > 44) {
                     readWavMonoFloat(cachedWav.readBytes())
                 } else {
+                    val expressiveText = buildExpressiveTtsPrompt(
+                        cleanText = cleanText,
+                        emotion = emotion,
+                        speakingRate = segment.speakingRate,
+                        energyLevel = segment.energyLevel
+                    )
                     val generatedBytes = synthesizeWithGeminiNeuralTts(
-                        text = cleanText,
+                        expressiveText = expressiveText,
+                        cleanText = cleanText,
                         voiceName = voiceName
                     )
                     val decoded = decodeAudioTo24kFloat(
@@ -140,7 +148,6 @@ class OnDeviceDubSynthesizer(private val context: Context) {
                         trimmed
                     }
 
-                    val emotion = EmotionTag.fromRaw(segment.emotion)
                     val processed = applyNaturalDynamics(
                         samples = fitted,
                         throatDepth = modulation.throatDepth,
@@ -229,14 +236,38 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         return false
     }
 
+    private fun buildExpressiveTtsPrompt(
+        cleanText: String,
+        emotion: EmotionTag,
+        speakingRate: Float,
+        energyLevel: Float
+    ): String {
+        val tags = buildList {
+            when (emotion) {
+                EmotionTag.WHISPER -> add("[whispers]")
+                EmotionTag.ANGRY -> add(if (energyLevel >= 0.85f) "[shouting]" else "[angry]")
+                EmotionTag.INTENSE -> add(if (energyLevel >= 0.88f) "[shouting]" else "[intense]")
+                EmotionTag.DRAMATIC -> add("[dramatically]")
+                EmotionTag.SAD -> add("[sad]")
+                EmotionTag.HAPPY -> add("[excited]")
+                EmotionTag.NEUTRAL -> if (energyLevel <= 0.42f) add("[softly]")
+            }
+            if (speakingRate <= 0.84f && emotion != EmotionTag.WHISPER) {
+                add("[slowly]")
+            }
+        }
+        return if (tags.isEmpty()) cleanText else "${tags.joinToString(" ")} $cleanText"
+    }
+
     private suspend fun synthesizeWithGeminiNeuralTts(
-        text: String,
+        expressiveText: String,
+        cleanText: String,
         voiceName: String
     ): Pair<ByteArray, String> {
         val primaryModel = createTtsModel(PRIMARY_TTS_MODEL, voiceName)
         val audioPart: InlineDataPart = try {
             withTimeout(PRIMARY_TTS_TIMEOUT_MS) {
-                val resp = primaryModel.generateContent(text)
+                val resp = primaryModel.generateContent(expressiveText)
                 resp.inlineDataParts.firstOrNull {
                     it.mimeType.startsWith("audio/", ignoreCase = true)
                 } ?: resp.inlineDataParts.firstOrNull()
@@ -245,13 +276,13 @@ class OnDeviceDubSynthesizer(private val context: Context) {
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary Gemini TTS timed out; failing over to $FALLBACK_TTS_MODEL", e)
-            synthesizeFallbackTts(text, voiceName)
+            synthesizeFallbackTts(cleanText, voiceName)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!shouldFailoverTts(e)) throw e
             Log.w(TAG, "Primary Gemini TTS failed cleanly (${e.message}); trying $FALLBACK_TTS_MODEL", e)
-            synthesizeFallbackTts(text, voiceName)
+            synthesizeFallbackTts(cleanText, voiceName)
         }
 
         return audioPart.inlineData to audioPart.mimeType

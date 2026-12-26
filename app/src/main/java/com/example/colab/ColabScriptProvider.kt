@@ -4,8 +4,9 @@ object ColabScriptProvider {
     val colabNotebookCellScript: String = """
 # ============================================================
 # VoxDub OTT-Style Free Colab GPU Worker (T4 / L4 - Zero Cost)
-# Pipeline: Demucs (Clean BGM/Song Split) -> Edge-TTS Native Speech
-# -> Seed-VC Zero-Shot Original Voice Clone (All Languages!) -> Lossless Remux (-c:v copy)
+# Pipeline: Demucs (Dry Actor Vocals + Clean BGM) -> Beat-Level
+# Prosody Edge-TTS -> Seed-VC Zero-Shot Clone (--f0-condition)
+# + Original Loudness Envelope Transfer -> Lossless Remux (-c:v copy)
 # ============================================================
 # Cell 1: Install dependencies, Seed-VC & cloudflared tunnel
 !pip install -q fastapi uvicorn python-multipart demucs edge-tts soundfile librosa pyrubberband
@@ -14,7 +15,7 @@ object ColabScriptProvider {
 !wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
 !chmod +x /usr/local/bin/cloudflared
 
-# Cell 2: Write OTT Multi-Speaker Voice-Clone Worker (server.py)
+# Cell 2: Write OTT Multi-Speaker Prosody + Voice-Clone Worker (server.py)
 %%writefile server.py
 import os, json, uuid, subprocess, threading, shutil, asyncio
 from pathlib import Path
@@ -48,11 +49,22 @@ def pick_edge_voice(lang_code, speaker_id):
         return female_v
     return male_v
 
-async def gen_edge_tts(text, voice, out_mp3):
-    comm = edge_tts.Communicate(text, voice)
+def format_prosody(seg):
+    # Convert beat-level speakingRate, pitchScale & energyLevel into Edge-TTS prosody controls
+    rate_pct = int(round((float(seg.get("speaking_rate", 1.0)) - 1.0) * 100))
+    rate_pct = max(-35, min(35, rate_pct))
+    pitch_hz = int(round((float(seg.get("pitch_scale", 1.0)) - 1.0) * 35))
+    pitch_hz = max(-25, min(25, pitch_hz))
+    vol_pct = int(round((float(seg.get("energy_level", 0.75)) - 0.75) * 80))
+    vol_pct = max(-35, min(35, vol_pct))
+    return f"{rate_pct:+d}%", f"{pitch_hz:+d}Hz", f"{vol_pct:+d}%"
+
+async def gen_edge_tts(text, voice, rate, pitch, volume, out_mp3):
+    comm = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, volume=volume)
     await comm.save(str(out_mp3))
 
 def build_speaker_refs(dry_vocals_path, segments, job_dir):
+    # Extract clean starting reference clip (3-10s) from original speaker dry vocals
     audio, sr = sf.read(str(dry_vocals_path))
     if audio.ndim > 1:
         audio = audio.mean(axis=1)
@@ -71,15 +83,28 @@ def build_speaker_refs(dry_vocals_path, segments, job_dir):
         fallback = job_dir / "ref_default.wav"
         sf.write(str(fallback), audio[:min(len(audio), 10 * sr)], sr)
         refs["default"] = fallback
-    return refs
+    return refs, audio, sr
+
+def match_original_loudness(dub_seg, dry_audio, dry_sr, start_ms, end_ms, energy_hint):
+    s_idx = max(0, int((start_ms / 1000.0) * dry_sr))
+    e_idx = min(len(dry_audio), int((end_ms / 1000.0) * dry_sr))
+    dub_rms = float(np.sqrt(np.mean(np.square(dub_seg))) + 1e-6)
+    if e_idx - s_idx > 400:
+        orig_rms = float(np.sqrt(np.mean(np.square(dry_audio[s_idx:e_idx]))) + 1e-6)
+        gain = np.clip((orig_rms * 1.15) / dub_rms, 0.45, 1.85)
+    else:
+        gain = np.clip((0.18 + float(energy_hint) * 0.14) / dub_rms, 0.55, 1.60)
+    return dub_seg * gain
 
 def clone_with_seed_vc(src_wav, ref_wav, out_dir):
+    # --f0-condition True preserves expressive high/low pitch contour from the modulated speech
     subprocess.run([
         "python", str(SEED_VC_DIR / "inference.py"),
         "--source", str(src_wav),
         "--target", str(ref_wav),
         "--output", str(out_dir),
-        "--diffusion-steps", "25",
+        "--diffusion-steps", "28",
+        "--f0-condition", "True",
         "--length-adjust", "1.0"
     ], check=True)
     generated = sorted(out_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -89,7 +114,7 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
     job_dir = WORK / job_id
     job_dir.mkdir(exist_ok=True)
     try:
-        JOBS[job_id].update(stage="Splitting dialogue & original BGM (Demucs)...", progress_percent=20)
+        JOBS[job_id].update(stage="Splitting dry actor vocals & BGM (Demucs)...", progress_percent=18)
         orig_wav = job_dir / "orig.wav"
         subprocess.run(["ffmpeg", "-y", "-i", str(video_path), "-vn", "-ac", "2", "-ar", "44100", str(orig_wav)], check=True)
         subprocess.run(["demucs", "-n", "htdemucs", "--two-stems=vocals", "-o", str(job_dir / "stems"), str(orig_wav)], check=True)
@@ -98,10 +123,10 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
         dry_vocals = stem_dir / "vocals.wav"
         bgm_stem = stem_dir / "no_vocals.wav"
 
-        JOBS[job_id].update(stage="Building original speaker voice prints...", progress_percent=38)
-        speaker_refs = build_speaker_refs(dry_vocals, segments, job_dir)
+        JOBS[job_id].update(stage="Extracting speaker starting voice prints...", progress_percent=35)
+        speaker_refs, dry_audio, dry_sr = build_speaker_refs(dry_vocals, segments, job_dir)
 
-        JOBS[job_id].update(stage="Cloning original actor voice (Seed-VC)...", progress_percent=52)
+        JOBS[job_id].update(stage="Cloning voice timbre + prosody (Seed-VC)...", progress_percent=50)
         audio_info = sf.info(str(orig_wav))
         sr = 24000
         master_dub = np.zeros(int((audio_info.duration + 0.5) * sr), dtype=np.float32)
@@ -116,23 +141,28 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
             vc_out.mkdir(exist_ok=True)
 
             voice = pick_edge_voice(target_lang, spk)
-            asyncio.run(gen_edge_tts(seg["dubbed_text"], voice, base_mp3))
+            rate, pitch, volume = format_prosody(seg)
+            asyncio.run(gen_edge_tts(seg["dubbed_text"], voice, rate, pitch, volume, base_mp3))
             subprocess.run(["ffmpeg", "-y", "-i", str(base_mp3), "-ar", str(sr), "-ac", "1", str(base_wav)], check=True)
 
             cloned_wav = clone_with_seed_vc(base_wav, ref_file, vc_out)
-            seg_data, seg_sr = librosa.load(str(cloned_wav), sr=sr, mono=True)
+            seg_data, _ = librosa.load(str(cloned_wav), sr=sr, mono=True)
+            seg_data = match_original_loudness(
+                seg_data, dry_audio, dry_sr, seg["start_ms"], seg["end_ms"], seg.get("energy_level", 0.75)
+            )
             win_samples = max(int(((seg["end_ms"] - seg["start_ms"]) / 1000.0) * sr), 1024)
             if len(seg_data) > win_samples * 1.1:
-                rate = min(len(seg_data) / win_samples, 1.28)
-                seg_data = pyrb.time_stretch(seg_data, sr, rate)[:win_samples]
+                stretch_rate = min(len(seg_data) / win_samples, 1.28)
+                seg_data = pyrb.time_stretch(seg_data, sr, stretch_rate)[:win_samples]
+
             start_idx = int((seg["start_ms"] / 1000.0) * sr)
             end_idx = min(start_idx + len(seg_data), len(master_dub))
             master_dub[start_idx:end_idx] += seg_data[:end_idx - start_idx]
 
         dub_wav = job_dir / "dub_vocals.wav"
-        sf.write(str(dub_wav), np.tanh(master_dub * 0.95), sr)
+        sf.write(str(dub_wav), np.tanh(master_dub * 0.92), sr)
 
-        JOBS[job_id].update(stage="Mixing OTT audio & lossless video remux...", progress_percent=84)
+        JOBS[job_id].update(stage="Mixing OTT audio & lossless video remux...", progress_percent=85)
         mixed_audio = job_dir / "final_mix.m4a"
         if preserve_bgm and bgm_stem.exists():
             subprocess.run([
@@ -159,7 +189,7 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
 @app.get("/health")
 def health():
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
-    return {"status": "ok", "gpu": gpu, "models": ["Demucs", "Edge-TTS", "Seed-VC Clone", "Lossless Remux"]}
+    return {"status": "ok", "gpu": gpu, "models": ["Demucs", "Edge-TTS Prosody", "Seed-VC F0 Clone", "Lossless Remux"]}
 
 @app.post("/api/dub")
 async def submit_dub(

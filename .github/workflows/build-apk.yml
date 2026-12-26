@@ -60,7 +60,29 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }} --build-cache --no-daemon
+        run: |
+          cat << 'EOF' > /tmp/ci-mirror.init.gradle.kts
+          beforeSettings {
+            pluginManagement.repositories {
+              maven {
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+              }
+            }
+            dependencyResolutionManagement.repositories {
+              maven {
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+              }
+            }
+          }
+          EOF
+          for attempt in 1 2 3; do
+            if ./gradlew --init-script /tmp/ci-mirror.init.gradle.kts assembleDebug -PbuildNumber=${{ github.run_number }} --max-workers=2 --build-cache --no-daemon; then
+              exit 0
+            fi
+            echo "Gradle build attempt $attempt failed (possibly Maven 429). Retrying in 20s..."
+            sleep 20
+          done
+          exit 1
 
       - name: Prepare versioned APK name
         run: |
