@@ -18,6 +18,7 @@ import com.example.domain.model.ModulationSettings
 import com.example.domain.model.NeuralEngineTuning
 import com.example.domain.model.NeuralTuningPreset
 import com.example.domain.model.ProjectStatus
+import com.example.domain.model.SegmentWaveformData
 import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.VideoTelemetry
 import com.example.domain.model.WordContourShape
@@ -84,6 +85,9 @@ class DubProjectViewModel(
     private val _neuralTuning = MutableStateFlow(NeuralEngineTuning())
     val neuralTuning: StateFlow<NeuralEngineTuning> = _neuralTuning.asStateFlow()
     private var tuningPersistJob: Job? = null
+
+    private val _segmentWaveforms = MutableStateFlow<Map<Long, SegmentWaveformData>>(emptyMap())
+    val segmentWaveforms: StateFlow<Map<Long, SegmentWaveformData>> = _segmentWaveforms.asStateFlow()
 
     private var playerControllerInstance: VoxDubPlayerController? = null
     private val playerController: VoxDubPlayerController
@@ -246,6 +250,21 @@ class DubProjectViewModel(
             val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
                 .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
             synthesizeDubTrack(activeMode) {}
+        }
+    }
+
+    fun loadSegmentWaveform(segment: DialogueSegmentEntity, forceRefresh: Boolean = false) {
+        if (!forceRefresh && _segmentWaveforms.value.containsKey(segment.id)) return
+        viewModelScope.launch {
+            val current = project.value ?: container.projectRepository.getProject(projectId) ?: return@launch
+            val data = container.metadataInspector.extractSegmentWaveform(
+                dubbedAudioPath = current.dubbedAudioPath,
+                colabVideoPath = current.colabResultVideoPath,
+                originalVideoUriString = current.videoUri,
+                startMs = segment.startMs,
+                endMs = segment.endMs
+            )
+            _segmentWaveforms.value = _segmentWaveforms.value + (segment.id to data)
         }
     }
 
@@ -592,6 +611,7 @@ class DubProjectViewModel(
                         )
                     )
                 }
+                _segmentWaveforms.value = emptyMap()
                 _pipelineState.value = PipelineUiState.Idle
                 onReady()
             } catch (e: CancellationException) {

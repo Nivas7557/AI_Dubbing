@@ -171,6 +171,12 @@ data class VideoTelemetry(
     val detectedPausesCount: Int
 )
 
+data class SegmentWaveformData(
+    val primaryBars: List<Float> = emptyList(),
+    val referenceBars: List<Float> = emptyList(),
+    val hasDubAudio: Boolean = false
+)
+
 data class ModulationSettings(
     val pitchShift: Float = 1.0f,
     val throatDepth: Float = 0.0f,

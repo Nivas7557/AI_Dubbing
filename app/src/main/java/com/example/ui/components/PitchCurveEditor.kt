@@ -26,7 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,6 +38,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -52,7 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -69,6 +75,7 @@ import com.example.data.local.DialogueSegmentEntity
 import com.example.domain.model.EmotionTag
 import com.example.domain.model.NeuralEngineTuning
 import com.example.domain.model.NeuralTuningPreset
+import com.example.domain.model.SegmentWaveformData
 import com.example.domain.model.WordContourShape
 import com.example.domain.model.WordInflectionEffect
 import com.example.domain.model.WordInflectionPoint
@@ -87,8 +94,12 @@ private const val MAX_WORD_SPEED = 1.45f
 @Composable
 fun WordPitchCurveEditorCard(
     segments: List<DialogueSegmentEntity>,
+    segmentWaveforms: Map<Long, SegmentWaveformData>,
     activePositionMs: Long,
+    isPlaying: Boolean,
     isBusy: Boolean,
+    onRequestWaveform: (DialogueSegmentEntity) -> Unit,
+    onTogglePlayPause: () -> Unit,
     onSelectCueSeek: (Long) -> Unit,
     onSaveCurve: (segmentId: Long, points: List<WordInflectionPoint>, reRender: Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -103,6 +114,13 @@ fun WordPitchCurveEditorCard(
         if (idx >= 0) idx else 0
     }
     val selectedSegment = segments[selectedIndex]
+    val waveformData = segmentWaveforms[selectedSegment.id]
+
+    LaunchedEffect(selectedSegment.id, waveformData == null) {
+        if (waveformData == null) {
+            onRequestWaveform(selectedSegment)
+        }
+    }
 
     var editablePoints by remember(
         selectedSegment.id,
@@ -125,6 +143,8 @@ fun WordPitchCurveEditorCard(
     var hasUnsavedEdits by remember(selectedSegment.id, selectedSegment.inflectionCurveJson) {
         mutableStateOf(false)
     }
+    var canvasScrubMode by remember { mutableStateOf(false) }
+    var showOriginalRefWave by remember { mutableStateOf(false) }
 
     LaunchedEffect(editablePoints.size) {
         if (editablePoints.isNotEmpty() && selectedWordIndex !in editablePoints.indices) {
@@ -133,6 +153,12 @@ fun WordPitchCurveEditorCard(
     }
 
     val activePlayheadSeg = segments.firstOrNull { activePositionMs in it.startMs..it.endMs }
+    val segDurMs = (selectedSegment.endMs - selectedSegment.startMs).coerceAtLeast(1L)
+    val playheadFrac = if (activePositionMs in selectedSegment.startMs..selectedSegment.endMs) {
+        ((activePositionMs - selectedSegment.startMs).toFloat() / segDurMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        null
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -273,6 +299,84 @@ fun WordPitchCurveEditorCard(
                                 .horizontalScroll(scrollState)
                                 .width(computedWidth)
                         ) {
+                            // Interactive Waveform & Curve Toolbar
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            if (playheadFrac == null) {
+                                                onSelectCueSeek(selectedSegment.startMs)
+                                            }
+                                            onTogglePlayPause()
+                                        },
+                                        modifier = Modifier.testTag("curve_play_cue_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaying && playheadFrac != null) {
+                                                Icons.Rounded.Pause
+                                            } else {
+                                                Icons.Rounded.PlayArrow
+                                            },
+                                            contentDescription = "Audition cue waveform",
+                                            tint = primaryColor
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = canvasScrubMode,
+                                        onClick = { canvasScrubMode = !canvasScrubMode },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.TouchApp,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (canvasScrubMode) "Scrubbing Audio" else "Edit Curve",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("waveform_scrub_mode_chip")
+                                    )
+                                }
+
+                                if (waveformData?.hasDubAudio == true && waveformData.referenceBars.isNotEmpty()) {
+                                    FilterChip(
+                                        selected = showOriginalRefWave,
+                                        onClick = { showOriginalRefWave = !showOriginalRefWave },
+                                        label = {
+                                            Text(
+                                                text = if (showOriginalRefWave) "Original Voice" else "Dubbed Voice",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("waveform_source_toggle_chip")
+                                    )
+                                } else {
+                                    Text(
+                                        text = when {
+                                            waveformData == null -> "Loading waveform..."
+                                            waveformData.hasDubAudio -> "Dub Waveform"
+                                            waveformData.primaryBars.isNotEmpty() -> "Actor Speech Wave"
+                                            else -> "No audio wave"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    )
+                                }
+                            }
+
                             // Legend bar inside canvas header
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -281,14 +385,14 @@ fun WordPitchCurveEditorCard(
                                 CurveLegendDot("Pitch Ramp", primaryColor)
                                 CurveLegendDot("Loudness", secondaryColor)
                                 CurveLegendDot("Speed", tertiaryColor)
-                                CurveLegendDot("Fear Tremor", errorColor)
+                                CurveLegendDot("Speech Wave", primaryColor.copy(alpha = 0.45f))
                             }
 
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(178.dp)
-                                    .pointerInput(selectedSegment.id, editablePoints.size) {
+                                    .height(186.dp)
+                                    .pointerInput(selectedSegment.id, editablePoints.size, canvasScrubMode) {
                                         val count = editablePoints.size
                                         if (count == 0) return@pointerInput
                                         val topPad = 18.dp.toPx()
@@ -313,22 +417,28 @@ fun WordPitchCurveEditorCard(
                                         detectTapGestures { offset ->
                                             val idx = xToWordIdx(offset.x)
                                             selectedWordIndex = idx
-                                            val tappedPitch = yToPitch(offset.y)
-                                            val editTail = isRightHalfInCol(offset.x, idx)
-                                            editablePoints = editablePoints.mapIndexed { i, pt ->
-                                                if (i != idx) pt
-                                                else if (editTail && pt.contourShape != WordContourShape.STEADY) {
-                                                    pt.copy(endPitchMultiplier = tappedPitch)
-                                                } else if (pt.contourShape == WordContourShape.STEADY) {
-                                                    pt.copy(pitchMultiplier = tappedPitch, endPitchMultiplier = tappedPitch)
-                                                } else {
-                                                    pt.copy(pitchMultiplier = tappedPitch)
+                                            if (canvasScrubMode) {
+                                                val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                val seekMs = selectedSegment.startMs + (frac * segDurMs).toLong()
+                                                onSelectCueSeek(seekMs)
+                                            } else {
+                                                val tappedPitch = yToPitch(offset.y)
+                                                val editTail = isRightHalfInCol(offset.x, idx)
+                                                editablePoints = editablePoints.mapIndexed { i, pt ->
+                                                    if (i != idx) pt
+                                                    else if (editTail && pt.contourShape != WordContourShape.STEADY) {
+                                                        pt.copy(endPitchMultiplier = tappedPitch)
+                                                    } else if (pt.contourShape == WordContourShape.STEADY) {
+                                                        pt.copy(pitchMultiplier = tappedPitch, endPitchMultiplier = tappedPitch)
+                                                    } else {
+                                                        pt.copy(pitchMultiplier = tappedPitch)
+                                                    }
                                                 }
+                                                hasUnsavedEdits = true
                                             }
-                                            hasUnsavedEdits = true
                                         }
                                     }
-                                    .pointerInput(selectedSegment.id, editablePoints.size) {
+                                    .pointerInput(selectedSegment.id, editablePoints.size, canvasScrubMode) {
                                         val count = editablePoints.size
                                         if (count == 0) return@pointerInput
                                         val topPad = 18.dp.toPx()
@@ -349,12 +459,21 @@ fun WordPitchCurveEditorCard(
                                                 draggingIdx = (startOffset.x / colW).toInt().coerceIn(0, count - 1)
                                                 draggingTail = ((startOffset.x - draggingIdx * colW) / colW) > 0.52f
                                                 selectedWordIndex = draggingIdx
+                                                if (canvasScrubMode) {
+                                                    val frac = (startOffset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                    onSelectCueSeek(selectedSegment.startMs + (frac * segDurMs).toLong())
+                                                }
                                             },
                                             onDragEnd = { draggingIdx = -1 },
                                             onDragCancel = { draggingIdx = -1 },
                                             onDrag = { change, _ ->
                                                 change.consume()
-                                                if (draggingIdx in editablePoints.indices) {
+                                                if (canvasScrubMode) {
+                                                    val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                    val idx = (change.position.x / colW).toInt().coerceIn(0, count - 1)
+                                                    selectedWordIndex = idx
+                                                    onSelectCueSeek(selectedSegment.startMs + (frac * segDurMs).toLong())
+                                                } else if (draggingIdx in editablePoints.indices) {
                                                     val newPitch = yToPitch(change.position.y)
                                                     editablePoints = editablePoints.mapIndexed { i, pt ->
                                                         if (i != draggingIdx) pt
@@ -397,7 +516,55 @@ fun WordPitchCurveEditorCard(
                                         return topPad + (1f - norm) * usableH
                                     }
 
-                                    // Horizontal reference lines (1.35x, 1.00x, 0.70x)
+                                    // 1. Visual Audio Waveform Background (Syllable Amplitude Silhouette)
+                                    val waveCenterY = topPad + usableH * 0.52f
+                                    val maxWaveHalfH = usableH * 0.44f
+                                    val refBars = waveformData?.referenceBars.orEmpty()
+                                    val activeBars = if (showOriginalRefWave && refBars.isNotEmpty()) {
+                                        refBars
+                                    } else {
+                                        waveformData?.primaryBars.orEmpty()
+                                    }
+
+                                    // Faint original reference ghost bars behind dubbed speech so lip-syllable alignment is clear
+                                    if (!showOriginalRefWave && waveformData?.hasDubAudio == true && refBars.isNotEmpty()) {
+                                        val refStep = size.width / refBars.size.coerceAtLeast(1)
+                                        val refW = (refStep * 0.62f).coerceAtLeast(1.5f)
+                                        refBars.forEachIndexed { bIdx, amp ->
+                                            val h = (amp * maxWaveHalfH * 2f).coerceAtLeast(3.dp.toPx())
+                                            val x = bIdx * refStep + (refStep - refW) * 0.5f
+                                            drawRoundRect(
+                                                color = outlineColor.copy(alpha = 0.24f),
+                                                topLeft = Offset(x, waveCenterY - h * 0.5f),
+                                                size = Size(refW, h),
+                                                cornerRadius = CornerRadius(refW * 0.5f, refW * 0.5f)
+                                            )
+                                        }
+                                    }
+
+                                    if (activeBars.isNotEmpty()) {
+                                        val step = size.width / activeBars.size.coerceAtLeast(1)
+                                        val barW = (step * 0.62f).coerceAtLeast(2f)
+                                        activeBars.forEachIndexed { bIdx, amp ->
+                                            val x = bIdx * step + (step - barW) * 0.5f
+                                            val barNormX = (bIdx + 0.5f) / activeBars.size
+                                            val isPastPlayhead = playheadFrac != null && barNormX <= playheadFrac
+                                            val h = (amp * maxWaveHalfH * 2f).coerceAtLeast(4.dp.toPx())
+                                            val barColor = if (showOriginalRefWave) {
+                                                secondaryColor.copy(alpha = if (isPastPlayhead) 0.48f else 0.25f)
+                                            } else {
+                                                primaryColor.copy(alpha = if (isPastPlayhead) 0.46f else 0.22f)
+                                            }
+                                            drawRoundRect(
+                                                color = barColor,
+                                                topLeft = Offset(x, waveCenterY - h * 0.5f),
+                                                size = Size(barW, h),
+                                                cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
+                                            )
+                                        }
+                                    }
+
+                                    // 2. Horizontal reference lines (1.35x, 1.00x, 0.70x)
                                     val dashGrid = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
                                     listOf(1.35f, 1.0f, 0.70f).forEach { refPitch ->
                                         val y = pitchToY(refPitch)
@@ -481,7 +648,7 @@ fun WordPitchCurveEditorCard(
                                             path = fillPath,
                                             brush = Brush.verticalGradient(
                                                 colors = listOf(
-                                                    primaryColor.copy(alpha = 0.25f),
+                                                    primaryColor.copy(alpha = 0.22f),
                                                     Color.Transparent
                                                 ),
                                                 startY = topPad,
@@ -490,7 +657,7 @@ fun WordPitchCurveEditorCard(
                                         )
                                         drawPath(
                                             path = loudPath,
-                                            color = secondaryColor.copy(alpha = 0.78f),
+                                            color = secondaryColor.copy(alpha = 0.80f),
                                             style = Stroke(
                                                 width = 2.dp.toPx(),
                                                 cap = StrokeCap.Round,
@@ -499,7 +666,7 @@ fun WordPitchCurveEditorCard(
                                         )
                                         drawPath(
                                             path = speedPath,
-                                            color = tertiaryColor.copy(alpha = 0.72f),
+                                            color = tertiaryColor.copy(alpha = 0.74f),
                                             style = Stroke(
                                                 width = 1.8.dp.toPx(),
                                                 cap = StrokeCap.Round,
@@ -547,6 +714,68 @@ fun WordPitchCurveEditorCard(
                                             drawCircle(color = endColor, radius = 4.5.dp.toPx(), center = endCenter)
                                         }
                                     }
+
+                                    // 3. Interactive Live Playhead Cursor over Waveform
+                                    if (playheadFrac != null) {
+                                        val px = (playheadFrac * size.width).coerceIn(2f, size.width - 2f)
+                                        drawLine(
+                                            color = secondaryColor,
+                                            start = Offset(px, 4.dp.toPx()),
+                                            end = Offset(px, size.height - 4.dp.toPx()),
+                                            strokeWidth = 2.5.dp.toPx(),
+                                            cap = StrokeCap.Round
+                                        )
+                                        drawCircle(
+                                            color = secondaryColor,
+                                            radius = 5.dp.toPx(),
+                                            center = Offset(px, 8.dp.toPx())
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Interactive Syllable Waveform Scrub Bar right under the graph
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .padding(horizontal = 8.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                                    .pointerInput(selectedSegment.id) {
+                                        detectTapGestures { offset ->
+                                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            onSelectCueSeek(selectedSegment.startMs + (frac * segDurMs).toLong())
+                                        }
+                                    }
+                                    .pointerInput(selectedSegment.id) {
+                                        detectDragGestures { change, _ ->
+                                            change.consume()
+                                            val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            onSelectCueSeek(selectedSegment.startMs + (frac * segDurMs).toLong())
+                                        }
+                                    }
+                                    .testTag("waveform_scrub_strip")
+                            ) {
+                                val scrubFrac = playheadFrac ?: 0f
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp)
+                                ) {
+                                    Text(
+                                        text = "Scrub Waveform: ${formatTimestampMs(selectedSegment.startMs + (scrubFrac * segDurMs).toLong())}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = secondaryColor
+                                    )
+                                    Text(
+                                        text = "${formatTimestampMs(selectedSegment.startMs)} -> ${formatTimestampMs(selectedSegment.endMs)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
 

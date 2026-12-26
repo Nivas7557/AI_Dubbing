@@ -95,6 +95,7 @@ fun PlayerLabScreen(
     val modulation by viewModel.modulationState.collectAsStateWithLifecycle()
     val neuralTuning by viewModel.neuralTuning.collectAsStateWithLifecycle()
     val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
+    val segmentWaveforms by viewModel.segmentWaveforms.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
 
     val currentProject = project ?: return
@@ -493,8 +494,12 @@ fun PlayerLabScreen(
                     item {
                         WordPitchCurveEditorCard(
                             segments = segments,
+                            segmentWaveforms = segmentWaveforms,
                             activePositionMs = playbackState.currentPositionMs,
+                            isPlaying = playbackState.isPlaying,
                             isBusy = pipelineState is PipelineUiState.Working,
+                            onRequestWaveform = viewModel::loadSegmentWaveform,
+                            onTogglePlayPause = viewModel::togglePlayPause,
                             onSelectCueSeek = { ms -> viewModel.seekTo(ms) },
                             onSaveCurve = { segId, points, reRender ->
                                 viewModel.saveSegmentWordCurve(
