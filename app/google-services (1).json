@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "639382493616",
+    "project_id": "ai-dubbing-a94f7",
+    "storage_bucket": "ai-dubbing-a94f7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:639382493616:android:db70d5df57496f5ca35e75",
+        "android_client_info": {
+          "package_name": "shree.audio.aidubbing"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBqSA0L1g1dF8Zek6GhUrLTpcFAEuwA2uE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
