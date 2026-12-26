@@ -1,6 +1,6 @@
 // File: NavarasaBatchComponents.kt
 // Purpose: Reusable UI components for the tabbed Male/Female/Auto voice persona dropdown,
-// quota-limit recovery banner, 36-emotion Navarasa picker dialog, and Batch Master card.
+// quota-limit recovery banner, 54-emotion Navarasa picker dialog, and Batch Master card.
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
@@ -414,7 +414,7 @@ fun QuotaLimitBannerCard(
 @Composable
 fun NavarasaEmotionPickerDialog(
     initialEmotion: EmotionTag,
-    title: String = "Select Vocal Emotion (36 Navarasas)",
+    title: String = "Select Vocal Emotion (54 Navarasas)",
     onDismiss: () -> Unit,
     onSelectEmotion: (EmotionTag) -> Unit
 ) {
@@ -428,7 +428,7 @@ fun NavarasaEmotionPickerDialog(
             Column {
                 Text(title, style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "9 Navarasas × 4 nuanced acting deliveries = 36 voices",
+                    text = "9 Navarasas × 6 acting nuances = 54 presets (+ continuous sliders!)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -609,7 +609,7 @@ fun BatchStudioMasterCard(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Override voice, 36 emotions, pitch, speed & word curves across every cue, or tune individually below",
+                            text = "Override voice, 54 emotions, pitch, speed & word curves across every cue. Offline mode auto re-bakes instantly; Gemini mode waits for Re-Render All to save quota.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -641,7 +641,7 @@ fun BatchStudioMasterCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 2. Batch 36 Navarasa Emotions
+            // 2. Batch 54 Navarasa Emotions
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -649,7 +649,7 @@ fun BatchStudioMasterCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Vocal Emotion (36 Navarasas)",
+                        text = "Vocal Emotion (54 Navarasas)",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -667,7 +667,7 @@ fun BatchStudioMasterCard(
                 ) {
                     Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Pick 36 Emotions")
+                    Text("Pick 54 Emotions")
                 }
             }
             Row(

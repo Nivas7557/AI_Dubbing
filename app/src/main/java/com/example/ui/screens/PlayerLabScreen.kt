@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryAddCheck
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Subtitles
@@ -50,6 +51,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -71,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.DubEngineMode
 import com.example.media.ExportState
+import com.example.ui.components.AdvancedModulationPanel
 import com.example.ui.components.AudioFxRackCard
 import com.example.ui.components.BatchStudioMasterCard
 import com.example.ui.components.DialogueCueCard
@@ -97,7 +101,8 @@ private enum class StudioTab(
 @Composable
 fun PlayerLabScreen(
     viewModel: DubProjectViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val project by viewModel.project.collectAsStateWithLifecycle()
@@ -105,6 +110,7 @@ fun PlayerLabScreen(
     val pipelineState by viewModel.pipelineState.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val modulation by viewModel.modulationState.collectAsStateWithLifecycle()
+    val modulationProfile by viewModel.modulationProfile.collectAsStateWithLifecycle()
     val audioFxRack by viewModel.audioFxRack.collectAsStateWithLifecycle()
     val neuralTuning by viewModel.neuralTuning.collectAsStateWithLifecycle()
     val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
@@ -114,9 +120,17 @@ fun PlayerLabScreen(
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val isIsolatingBgm by viewModel.isIsolatingBgm.collectAsStateWithLifecycle()
     val isStereoBgmIsolated by viewModel.isStereoBgmIsolated.collectAsStateWithLifecycle()
+    val studioNotice by viewModel.studioNotice.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val currentProject = project ?: return
     var activeTab by rememberSaveable { mutableStateOf(StudioTab.CUES) }
+
+    LaunchedEffect(studioNotice) {
+        val message = studioNotice ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.clearStudioNotice()
+    }
 
     val activeSubtitleText by remember(segments, playbackState.currentPositionMs) {
         derivedStateOf {
@@ -140,6 +154,7 @@ fun PlayerLabScreen(
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -208,6 +223,16 @@ fun PlayerLabScreen(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Export", style = MaterialTheme.typography.labelMedium)
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("player_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Open Studio Settings & Models",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -443,6 +468,18 @@ fun PlayerLabScreen(
                                     }
                                 }
                                 item {
+                                    AdvancedModulationPanel(
+                                        profile = modulationProfile,
+                                        onUpdateProfile = viewModel::updateModulationProfile,
+                                        title = "Advanced Voice Modulation",
+                                        subtitle = "Continuous pitch (st), speed, mood, energy, formant & vibrato",
+                                        initiallyExpanded = true,
+                                        isBusy = pipelineState is PipelineUiState.Working,
+                                        applyButtonLabel = "Re-Bake with Modulation",
+                                        onApplyAndRender = viewModel::reRenderWithActiveTuning
+                                    )
+                                }
+                                item {
                                     NeuralEngineTuningCard(
                                         tuning = neuralTuning,
                                         isColabMode = currentProject.engineMode == DubEngineMode.COLAB_GPU_PRO.name,
@@ -513,7 +550,7 @@ fun PlayerLabScreen(
                                     }
                                 }
                                 item {
-                                    OpenSourceOfflineModelsCard()
+                                    OpenSourceOfflineModelsCard(onOpenModelManager = onOpenSettings)
                                 }
                             }
                         }

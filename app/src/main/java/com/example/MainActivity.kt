@@ -20,6 +20,7 @@ import com.example.di.AppContainer
 import com.example.ui.screens.ColabBridgeScreen
 import com.example.ui.screens.DubConsoleScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.MainSettingsScreen
 import com.example.ui.screens.PlayerLabScreen
 import com.example.ui.theme.VoxDubTheme
 import com.example.ui.viewmodel.DubProjectViewModel
@@ -31,6 +32,7 @@ object Routes {
     const val DUB_CONSOLE = "dub_console/{projectId}"
     const val PLAYER_LAB = "player_lab/{projectId}"
     const val COLAB_BRIDGE = "colab_bridge"
+    const val SETTINGS = "settings"
 
     // Builds the route to open DubConsoleScreen for a specific project ID.
     fun dubConsole(projectId: Long) = "dub_console/$projectId"
@@ -79,7 +81,8 @@ private fun VoxDubNavGraph(container: AppContainer) {
                 viewModel = studioViewModel,
                 onOpenDubConsole = { id -> navController.navigate(Routes.dubConsole(id)) },
                 onOpenPlayerLab = { id -> navController.navigate(Routes.playerLab(id)) },
-                onOpenColabBridge = { navController.navigate(Routes.COLAB_BRIDGE) }
+                onOpenColabBridge = { navController.navigate(Routes.COLAB_BRIDGE) },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) }
             )
         }
 
@@ -100,7 +103,8 @@ private fun VoxDubNavGraph(container: AppContainer) {
                 viewModel = projectVm,
                 onBack = { navController.popBackStack() },
                 onOpenPlayerLab = { navController.navigate(Routes.playerLab(projectId)) },
-                onOpenColabBridge = { navController.navigate(Routes.COLAB_BRIDGE) }
+                onOpenColabBridge = { navController.navigate(Routes.COLAB_BRIDGE) },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) }
             )
         }
 
@@ -118,7 +122,8 @@ private fun VoxDubNavGraph(container: AppContainer) {
             )
             PlayerLabScreen(
                 viewModel = projectVm,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) }
             )
         }
 
@@ -127,6 +132,15 @@ private fun VoxDubNavGraph(container: AppContainer) {
             ColabBridgeScreen(
                 viewModel = studioViewModel,
                 onBack = { navController.popBackStack() }
+            )
+        }
+
+        // Global Studio Settings: offline model downloader, custom AI engines & modulation defaults.
+        composable(Routes.SETTINGS) {
+            MainSettingsScreen(
+                viewModel = studioViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenColabBridge = { navController.navigate(Routes.COLAB_BRIDGE) }
             )
         }
     }

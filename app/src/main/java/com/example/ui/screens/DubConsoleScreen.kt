@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -71,6 +72,7 @@ import com.example.domain.model.DubLanguage
 import com.example.domain.model.ProjectStatus
 import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.formatTimestampMs
+import com.example.ui.components.AdvancedModulationPanel
 import com.example.ui.components.DialogueCueCard
 import com.example.ui.components.QuotaLimitBannerCard
 import com.example.ui.components.StatusPill
@@ -85,7 +87,8 @@ fun DubConsoleScreen(
     viewModel: DubProjectViewModel,
     onBack: () -> Unit,
     onOpenPlayerLab: () -> Unit,
-    onOpenColabBridge: () -> Unit
+    onOpenColabBridge: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -95,6 +98,7 @@ fun DubConsoleScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val pipelineState by viewModel.pipelineState.collectAsStateWithLifecycle()
     val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
+    val modulationProfile by viewModel.modulationProfile.collectAsStateWithLifecycle()
     val adrGuideFiles by viewModel.adrGuideFiles.collectAsStateWithLifecycle()
     val recordingAdrSegmentId by viewModel.recordingAdrSegmentId.collectAsStateWithLifecycle()
     val actorSamplePath by viewModel.actorSamplePath.collectAsStateWithLifecycle()
@@ -134,7 +138,17 @@ fun DubConsoleScreen(
                     }
                 },
                 actions = {
-                    StatusPill(status = status, modifier = Modifier.padding(end = 12.dp))
+                    StatusPill(status = status)
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("console_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Open Studio Settings & Models",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
@@ -521,6 +535,18 @@ fun DubConsoleScreen(
                         }
                         }
                     }
+                }
+
+                // Advanced Continuous Voice Modulation Rack (for dialogue synthesis tuning)
+                item {
+                    AdvancedModulationPanel(
+                        profile = modulationProfile,
+                        onUpdateProfile = viewModel::updateModulationProfile,
+                        title = "Voice Modulation Sliders",
+                        subtitle = "Pitch (st), speed, mood, energy, formant & vibrato before synthesizing",
+                        initiallyExpanded = false,
+                        isBusy = pipelineState is PipelineUiState.Working
+                    )
                 }
 
                 // Editable Lip-Timed Dialogue Timeline

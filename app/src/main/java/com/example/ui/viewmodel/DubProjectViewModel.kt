@@ -27,6 +27,7 @@ import com.example.domain.model.QuotaLimitInfo
 import com.example.domain.model.SegmentWaveformData
 import com.example.domain.model.StudioVoicePersona
 import com.example.domain.model.VideoTelemetry
+import com.example.domain.model.VoiceModulationProfile
 import com.example.domain.model.WordContourShape
 import com.example.domain.model.WordInflectionEffect
 import com.example.domain.model.WordInflectionPoint
@@ -98,6 +99,25 @@ class DubProjectViewModel(
     val audioFxRack: StateFlow<AudioFxRackSettings> = _audioFxRack.asStateFlow()
     private var fxPersistJob: Job? = null
 
+    private val _modulationProfile = MutableStateFlow(VoiceModulationProfile())
+    val modulationProfile: StateFlow<VoiceModulationProfile> = _modulationProfile.asStateFlow()
+    private var modProfilePersistJob: Job? = null
+
+    private val _studioNotice = MutableStateFlow<String?>(null)
+    val studioNotice: StateFlow<String?> = _studioNotice.asStateFlow()
+
+    // Remembers when the user switched to zero-quota offline TTS so Re-Render/Batch won't hit Gemini 429 again.
+    private var lastUsedOfflineFallback: Boolean = false
+
+    fun clearStudioNotice() {
+        _studioNotice.value = null
+    }
+
+    private suspend fun isOfflineRenderActive(): Boolean {
+        val currentSettings = container.settingsRepository.settings.first()
+        return lastUsedOfflineFallback || currentSettings.preferBuiltInMinorEngine
+    }
+
     private val _segmentWaveforms = MutableStateFlow<Map<Long, SegmentWaveformData>>(emptyMap())
     val segmentWaveforms: StateFlow<Map<Long, SegmentWaveformData>> = _segmentWaveforms.asStateFlow()
 
@@ -144,6 +164,7 @@ class DubProjectViewModel(
             val initialSettings = container.settingsRepository.settings.first()
             _neuralTuning.value = initialSettings.neuralTuning
             _audioFxRack.value = initialSettings.audioFxRack
+            _modulationProfile.value = initialSettings.modulationProfile
             val saved = container.projectRepository.getProject(projectId) ?: return@launch
             val mod = ModulationSettings(
                 pitchShift = saved.pitchShift,
@@ -333,7 +354,10 @@ class DubProjectViewModel(
             val current = container.projectRepository.getProject(projectId) ?: return@launch
             val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
                 .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
-            synthesizeDubTrack(activeMode) {}
+            synthesizeDubTrack(
+                mode = activeMode,
+                useOfflineFallback = isOfflineRenderActive()
+            ) {}
         }
     }
 
@@ -353,18 +377,36 @@ class DubProjectViewModel(
                 val current = container.projectRepository.getProject(projectId) ?: return@launch
                 val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
                     .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
-                synthesizeDubTrack(activeMode) {}
+                synthesizeDubTrack(
+                    mode = activeMode,
+                    useOfflineFallback = isOfflineRenderActive()
+                ) {}
+            } else {
+                _studioNotice.value = "Word pitch curve saved."
             }
+        }
+    }
+
+    fun updateModulationProfile(profile: VoiceModulationProfile) {
+        _modulationProfile.value = profile
+        modProfilePersistJob?.cancel()
+        modProfilePersistJob = viewModelScope.launch {
+            delay(250)
+            container.settingsRepository.updateModulationProfile(profile)
         }
     }
 
     fun reRenderWithActiveTuning() {
         viewModelScope.launch {
             container.settingsRepository.updateNeuralTuning(_neuralTuning.value)
+            container.settingsRepository.updateModulationProfile(_modulationProfile.value)
             val current = container.projectRepository.getProject(projectId) ?: return@launch
             val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
                 .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
-            synthesizeDubTrack(activeMode) {}
+            synthesizeDubTrack(
+                mode = activeMode,
+                useOfflineFallback = isOfflineRenderActive()
+            ) {}
         }
     }
 
@@ -457,6 +499,12 @@ class DubProjectViewModel(
             }
             if (updated.isNotEmpty()) {
                 container.projectRepository.replaceSegments(projectId, updated)
+                val offline = isOfflineRenderActive()
+                _studioNotice.value = if (offline) {
+                    "Voice set to ${persona.displayName} for ${updated.size} cues. (Offline TTS uses 1 system voice; switch to Gemini/Colab for cast voices.)"
+                } else {
+                    "Voice set to ${persona.displayName} for all ${updated.size} cues. Tap Re-Render All to bake."
+                }
             }
         }
     }
@@ -491,6 +539,16 @@ class DubProjectViewModel(
             }
             if (updated.isNotEmpty()) {
                 container.projectRepository.replaceSegments(projectId, updated)
+                val offline = isOfflineRenderActive()
+                if (offline) {
+                    _studioNotice.value = "Applied ${emotion.label} to ${updated.size} cues — re-baking offline audio..."
+                    val current = container.projectRepository.getProject(projectId) ?: return@launch
+                    val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
+                        .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
+                    synthesizeDubTrack(activeMode, useOfflineFallback = true) {}
+                } else {
+                    _studioNotice.value = "Applied ${emotion.label} to all ${updated.size} cues. Tap Re-Render All to bake."
+                }
             }
         }
     }
@@ -518,6 +576,17 @@ class DubProjectViewModel(
             }
             if (updated.isNotEmpty()) {
                 container.projectRepository.replaceSegments(projectId, updated)
+                val offline = isOfflineRenderActive()
+                val label = String.format(java.util.Locale.US, "%.2fx", clamped)
+                if (offline) {
+                    _studioNotice.value = "Pitch $label applied to ${updated.size} cues — re-baking offline audio..."
+                    val current = container.projectRepository.getProject(projectId) ?: return@launch
+                    val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
+                        .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
+                    synthesizeDubTrack(activeMode, useOfflineFallback = true) {}
+                } else {
+                    _studioNotice.value = "Pitch $label applied to all ${updated.size} cues. Tap Re-Render All to bake."
+                }
             }
         }
     }
@@ -544,6 +613,17 @@ class DubProjectViewModel(
             }
             if (updated.isNotEmpty()) {
                 container.projectRepository.replaceSegments(projectId, updated)
+                val offline = isOfflineRenderActive()
+                val label = String.format(java.util.Locale.US, "%.2fx", clamped)
+                if (offline) {
+                    _studioNotice.value = "Speed $label applied to ${updated.size} cues — re-baking offline audio..."
+                    val current = container.projectRepository.getProject(projectId) ?: return@launch
+                    val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
+                        .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
+                    synthesizeDubTrack(activeMode, useOfflineFallback = true) {}
+                } else {
+                    _studioNotice.value = "Speed $label applied to all ${updated.size} cues. Tap Re-Render All to bake."
+                }
             }
         }
     }
@@ -602,6 +682,16 @@ class DubProjectViewModel(
             }
             if (updated.isNotEmpty()) {
                 container.projectRepository.replaceSegments(projectId, updated)
+                val offline = isOfflineRenderActive()
+                if (offline) {
+                    _studioNotice.value = "${shape.label} curve applied to ${updated.size} cues — re-baking offline audio..."
+                    val current = container.projectRepository.getProject(projectId) ?: return@launch
+                    val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
+                        .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
+                    synthesizeDubTrack(activeMode, useOfflineFallback = true) {}
+                } else {
+                    _studioNotice.value = "${shape.label} curve applied to all ${updated.size} cues. Tap Re-Render All to bake."
+                }
             }
         }
     }
@@ -779,10 +869,15 @@ class DubProjectViewModel(
                         )
                     )
                 } else {
-                    val label = if (useOfflineFallback) {
-                        "Synthesizing offline system voice (0 quota)..."
-                    } else {
-                        "Batching Gemini Neural Studio Voice..."
+                    val studioSettings = container.settingsRepository.settings.first()
+                    val useLocalMinorEngine = useOfflineFallback || studioSettings.preferBuiltInMinorEngine
+                    lastUsedOfflineFallback = useLocalMinorEngine
+                    val activeOnnx = if (useLocalMinorEngine) container.offlineModelManager.getActiveOnnxFiles() else null
+                    val usingOnnxBrain = activeOnnx != null && container.onnxPiperEngine.canRunModel(activeOnnx.first, activeOnnx.second)
+                    val label = when {
+                        usingOnnxBrain -> "Native ONNX Brain: ${container.offlineModelManager.getActiveModelDisplayName()}..."
+                        useLocalMinorEngine -> "Chunked Minor Offline Engine (0 quota)..."
+                        else -> "Batching Gemini Neural Studio Voice..."
                     }
                     _pipelineState.value = PipelineUiState.Working(label, 20)
                     val adrMap = container.micGuideRecorder.getExistingAdrMap(projectId, currentSegments.map { it.id })
@@ -799,15 +894,19 @@ class DubProjectViewModel(
                         preferredVoice = _selectedVoicePersona.value,
                         neuralTuning = _neuralTuning.value,
                         adrGuideFiles = adrMap,
-                        useOfflineTtsFallback = useOfflineFallback,
+                        useOfflineTtsFallback = useLocalMinorEngine,
                         fxRack = _audioFxRack.value,
+                        modulationProfile = _modulationProfile.value,
+                        videoFps = current.fps,
+                        activeOnnxModelFile = activeOnnx?.first,
+                        activeOnnxConfigFile = activeOnnx?.second,
                         onSegmentProgress = { done, total ->
                             val pct = 20 + ((done.toFloat() / total.coerceAtLeast(1)) * 75).toInt()
                             _pipelineState.value = PipelineUiState.Working(
-                                if (useOfflineFallback) {
-                                    "Offline TTS cue $done/$total..."
-                                } else {
-                                    "Studio voice ready: $done/$total cues..."
+                                when {
+                                    usingOnnxBrain -> "ONNX Brain frame-aligned cue $done/$total..."
+                                    useLocalMinorEngine -> "Offline chunked cue $done/$total..."
+                                    else -> "Studio voice ready: $done/$total cues..."
                                 },
                                 pct
                             )
@@ -861,7 +960,10 @@ class DubProjectViewModel(
             if (reRenderWav) {
                 val activeMode = runCatching { DubEngineMode.valueOf(current.engineMode) }
                     .getOrDefault(DubEngineMode.ON_DEVICE_GEMINI)
-                synthesizeDubTrack(activeMode) {}
+                synthesizeDubTrack(
+                    mode = activeMode,
+                    useOfflineFallback = isOfflineRenderActive()
+                ) {}
             }
         }
     }

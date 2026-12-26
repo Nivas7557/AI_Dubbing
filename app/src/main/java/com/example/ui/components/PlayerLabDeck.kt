@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.VoiceOverOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -383,7 +384,10 @@ fun FrozenVideoPreviewDeck(
  * offline voice models suitable for Telugu/Indic & global dubbing.
  */
 @Composable
-fun OpenSourceOfflineModelsCard(modifier: Modifier = Modifier) {
+fun OpenSourceOfflineModelsCard(
+    onOpenModelManager: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -410,21 +414,33 @@ fun OpenSourceOfflineModelsCard(modifier: Modifier = Modifier) {
                 )
             }
             OfflineModelRow(
+                name = "VoxDub Minor Offline Engine (0 MB)",
+                note = "Built-in zero-quota Android Neural TTS + continuous pitch/formant/vibrato modulation."
+            )
+            OfflineModelRow(
+                name = "Piper TTS Telugu ONNX (Maya / Padmavathi / Venkatesh)",
+                note = "Verified one-time HuggingFace downloads (31–63 MB) with zero API limits."
+            )
+            OfflineModelRow(
                 name = "AI4Bharat IndicF5 (MIT)",
                 note = "Best for Telugu 1:1 zero-shot cloning from 3–10s sample. Active in Option 2 GPU worker."
             )
             OfflineModelRow(
-                name = "AI4Bharat Indic Parler-TTS",
-                note = "20+ Indian languages with prompt-based emotion & speaking rate control (local GPU)."
+                name = "Custom AI Engine (One-Time URL / File)",
+                note = "Download any HTTPS .onnx/.tflite/.bin/.gguf model or import from phone storage."
             )
-            OfflineModelRow(
-                name = "Piper TTS Telugu (ONNX)",
-                note = "Ultra-light one-time download (te_IN Padmavathi / Maya). Runs super fast offline on CPU/phone."
-            )
-            OfflineModelRow(
-                name = "sherpa-onnx + Kokoro-82M",
-                note = "Apache 2.0 fast Android/edge runtime; Kokoro excels for English, Chatterbox for 23 langs."
-            )
+            if (onOpenModelManager != null) {
+                FilledTonalButton(
+                    onClick = onOpenModelManager,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_model_downloader_button")
+                ) {
+                    Text("Open Model Downloader & Settings")
+                }
+            }
         }
     }
 }

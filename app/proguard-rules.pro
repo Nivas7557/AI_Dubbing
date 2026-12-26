@@ -1,21 +1,54 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# VoxDub R8 Full Shrinkage, Optimization & Compression Rules
+# Preserve stack trace line numbers with renamed source files for lean release APKs.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+-keepattributes Signature,InnerClasses,EnclosingMethod,Exceptions,*Annotation*
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Aggressive R8 optimization passes while keeping runtime reflection contracts safe.
+-optimizationpasses 5
+-allowaccessmodification
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# --- Native C++ ONNX Runtime (JNI brain) ---
+-keep class ai.onnxruntime.** { *; }
+-keepclassmembers class ai.onnxruntime.** {
+    native <methods>;
+}
+-dontwarn ai.onnxruntime.**
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# --- Room Database & Entities ---
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keepclassmembers class com.example.data.local.** { *; }
+
+# --- Moshi JSON DTOs (Colab GPU API & domain configs) ---
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keepclassmembers class com.example.network.** { *; }
+-keepclassmembers class com.example.domain.model.** { *; }
+-dontwarn com.squareup.moshi.**
+-dontwarn kotlin.reflect.**
+
+# --- Retrofit / OkHttp / Coroutines ---
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+-keepclassmembers,allowshrinking,allowobfuscation interface * {
+    @retrofit2.http.* <methods>;
+}
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn retrofit2.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# --- Firebase AI Logic & App Check ---
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+-dontwarn com.google.firebase.**
+
+# --- Media3 ExoPlayer / Transformer ---
+-keepclassmembers class androidx.media3.** {
+    *;
+}
+-dontwarn androidx.media3.**
+
+# --- Android TTS & Audio Framework ---
+-keep class android.speech.tts.** { *; }

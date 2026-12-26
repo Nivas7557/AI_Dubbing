@@ -177,7 +177,7 @@ fun ColabBridgeScreen(
         copyColabScript(context)
         scriptCopiedOnce = true
         scope.launch {
-            snackbarHostState.showSnackbar("1-click Colab script copied! Paste into a T4 GPU cell.")
+            snackbarHostState.showSnackbar("Copied! In Colab tap + Code (NOT + Text), paste, then tap Play [ ].")
         }
     }
 
@@ -485,6 +485,10 @@ private fun ConnectTabContent(
                 onCopyScript = onCopyScript,
                 onPasteAndConnect = onPasteAndConnect
             )
+        }
+
+        item {
+            ColabCodeCellWarningBanner()
         }
 
         item {
@@ -888,6 +892,10 @@ private fun ScriptTabContent(
         }
 
         item {
+            ColabCodeCellWarningBanner()
+        }
+
+        item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1031,6 +1039,45 @@ private fun ModelsAndOptionsTabContent(
                         Text("Open Google Colab in Browser")
                     }
                 }
+            }
+        }
+    }
+}
+
+// Prominent mobile hint preventing the common Colab mistake of pasting Python into a Markdown (+ TT) cell.
+@Composable
+private fun ColabCodeCellWarningBanner() {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("colab_code_cell_warning")
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.padding(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Important: Paste into + Code (+ <>), NOT + Text (+ TT)!",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = "If code collapses into a single paragraph with no Play button, you pasted into a Text cell. Delete it, tap + Code (with [ ] on the left), paste, and press ▶ Play.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
             }
         }
     }

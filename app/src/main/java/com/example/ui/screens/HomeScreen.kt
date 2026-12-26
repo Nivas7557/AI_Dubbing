@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -100,7 +101,8 @@ fun HomeScreen(
     viewModel: StudioViewModel,
     onOpenDubConsole: (Long) -> Unit,
     onOpenPlayerLab: (Long) -> Unit,
-    onOpenColabBridge: () -> Unit
+    onOpenColabBridge: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val projects by viewModel.projects.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -202,7 +204,7 @@ fun HomeScreen(
                                 text = when {
                                     isConnected -> "GPU Live"
                                     isLinked -> "GPU Linked"
-                                    else -> "Free GPU"
+                                    else -> "GPU"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isConnected) {
@@ -212,6 +214,16 @@ fun HomeScreen(
                                 }
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("home_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Open Studio Settings & Offline Models",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

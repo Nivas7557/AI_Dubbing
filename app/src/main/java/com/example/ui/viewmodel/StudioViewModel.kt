@@ -3,6 +3,7 @@
 // default engine mode selection, and Option 2 remote GPU server health checks/settings.
 package com.example.ui.viewmodel
 
+import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -10,10 +11,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.DubProjectEntity
 import com.example.data.local.StudioSettings
+import com.example.data.models.OfflineModelSpec
+import com.example.data.models.OfflineModelsUiState
 import com.example.di.AppContainer
+import com.example.domain.model.DubLanguage
 import com.example.domain.model.ProjectStatus
+import com.example.domain.model.VoiceModulationProfile
 import com.example.network.ColabHealthResponse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +60,21 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _importState = MutableStateFlow<ImportState>(ImportState.Idle)
     val importState: StateFlow<ImportState> = _importState.asStateFlow()
+
+    val offlineModelsState: StateFlow<OfflineModelsUiState> = container.offlineModelManager.uiState
+
+    private val _isPreviewingMinorEngine = MutableStateFlow(false)
+    val isPreviewingMinorEngine: StateFlow<Boolean> = _isPreviewingMinorEngine.asStateFlow()
+
+    private var previewPlayer: MediaPlayer? = null
+    private var modPersistJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val savedActive = container.settingsRepository.settings.first().activeOfflineModelId
+            container.offlineModelManager.refreshInventory(preferredActiveId = savedActive)
+        }
+    }
 
     fun importPickedVideo(uri: Uri, onProjectCreated: (Long) -> Unit) {
         viewModelScope.launch {
@@ -157,6 +178,147 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.settingsRepository.updateDefaultEngineMode(modeName)
         }
+    }
+
+    fun updatePreferBuiltInMinorEngine(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.updatePreferBuiltInMinorEngine(enabled)
+        }
+    }
+
+    fun updateModulationProfile(profile: VoiceModulationProfile) {
+        modPersistJob?.cancel()
+        modPersistJob = viewModelScope.launch {
+            container.settingsRepository.updateModulationProfile(profile)
+        }
+    }
+
+    fun selectActiveOfflineModel(modelId: String) {
+        container.offlineModelManager.setActiveModel(modelId)
+        viewModelScope.launch {
+            container.settingsRepository.updateActiveOfflineModel(modelId)
+        }
+    }
+
+    fun downloadCatalogModel(spec: OfflineModelSpec, onResult: (String) -> Unit) {
+        val job = viewModelScope.launch {
+            val res = container.offlineModelManager.downloadCatalogModel(spec)
+            res.fold(
+                onSuccess = {
+                    selectActiveOfflineModel(spec.id)
+                    onResult("${spec.name} downloaded & ready offline!")
+                },
+                onFailure = { err ->
+                    onResult(err.localizedMessage ?: "Model download failed.")
+                }
+            )
+        }
+        container.offlineModelManager.trackJob(spec.id, job)
+    }
+
+    fun cancelModelDownload(modelId: String) {
+        container.offlineModelManager.cancelDownload(modelId)
+    }
+
+    fun downloadCustomEngine(name: String, url: String, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = container.offlineModelManager.downloadCustomEngine(name, url)
+            res.fold(
+                onSuccess = { spec ->
+                    selectActiveOfflineModel(spec.id)
+                    onResult("Saved custom engine: ${spec.name}")
+                },
+                onFailure = { err ->
+                    onResult(err.localizedMessage ?: "Custom engine download failed.")
+                }
+            )
+        }
+    }
+
+    fun importLocalCustomModel(uri: Uri, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = container.offlineModelManager.importLocalCustomModel(uri)
+            res.fold(
+                onSuccess = { spec ->
+                    selectActiveOfflineModel(spec.id)
+                    onResult("Imported offline model: ${spec.name}")
+                },
+                onFailure = { err ->
+                    onResult(err.localizedMessage ?: "Could not import model file.")
+                }
+            )
+        }
+    }
+
+    fun deleteOfflineModel(modelId: String) {
+        viewModelScope.launch {
+            container.offlineModelManager.deleteModel(modelId)
+            container.settingsRepository.updateActiveOfflineModel(
+                container.offlineModelManager.uiState.value.activeModelId
+            )
+        }
+    }
+
+    fun previewBuiltInMinorVoice(
+        language: DubLanguage,
+        profile: VoiceModulationProfile,
+        onStatus: (String) -> Unit
+    ) {
+        if (_isPreviewingMinorEngine.value) return
+        viewModelScope.launch {
+            _isPreviewingMinorEngine.value = true
+            try {
+                val sample = when (language) {
+                    DubLanguage.TELUGU -> "నమస్కారం! ఇది వోక్స్ డబ్ ఆఫ్ లైన్ వాయిస్ టెస్ట్."
+                    DubLanguage.HINDI -> "नमस्ते! यह वॉक्स डब ऑफलाइन आवाज़ परीक्षण है।"
+                    DubLanguage.TAMIL -> "வணக்கம்! இது ஆஃப்லைன் குரல் சோதனை."
+                    else -> "Hello! This is the VoxDub minor offline engine with live modulation."
+                }
+                val onnxFiles = container.offlineModelManager.getActiveOnnxFiles()
+                val wav = container.onDeviceSynthesizer.previewBuiltInMinorVoice(
+                    sampleText = sample,
+                    language = language,
+                    profile = profile,
+                    onnxModelFile = onnxFiles?.first,
+                    onnxConfigFile = onnxFiles?.second
+                )
+                if (!wav.exists() || wav.length() <= 44L) {
+                    onStatus("No offline voice pack installed for ${language.displayName}. Tap 'System Packs' or download a Piper ONNX model!")
+                    _isPreviewingMinorEngine.value = false
+                    return@launch
+                }
+                if (onnxFiles != null) {
+                    onStatus("Playing via Native ONNX Brain: ${container.offlineModelManager.getActiveModelDisplayName()}")
+                }
+                previewPlayer?.release()
+                previewPlayer = MediaPlayer().apply {
+                    setDataSource(wav.absolutePath)
+                    setOnCompletionListener {
+                        it.release()
+                        previewPlayer = null
+                        _isPreviewingMinorEngine.value = false
+                    }
+                    setOnErrorListener { mp, _, _ ->
+                        mp.release()
+                        previewPlayer = null
+                        _isPreviewingMinorEngine.value = false
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Minor offline engine preview failed", e)
+                _isPreviewingMinorEngine.value = false
+                onStatus(e.localizedMessage ?: "Preview failed.")
+            }
+        }
+    }
+
+    override fun onCleared() {
+        runCatching { previewPlayer?.release() }
+        previewPlayer = null
+        super.onCleared()
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

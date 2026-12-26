@@ -387,6 +387,7 @@ private fun EditSegmentDialog(
     }
     var pitchScale by remember { mutableFloatStateOf(segment.pitchScale) }
     var speakingRate by remember { mutableFloatStateOf(segment.speakingRate) }
+    var energyLevel by remember { mutableFloatStateOf(segment.energyLevel) }
     var showNavarasaPicker by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -434,7 +435,7 @@ private fun EditSegmentDialog(
                         .height(48.dp)
                         .testTag("cue_open_36_emotions")
                 ) {
-                    Text("Browse All 36 Navarasa Emotions")
+                    Text("Browse All 54 Navarasa Emotions")
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -446,16 +447,24 @@ private fun EditSegmentDialog(
                         EmotionTag.NEUTRAL,
                         EmotionTag.INTENSE,
                         EmotionTag.RAGE_SHOUT,
+                        EmotionTag.TRAILER_DEEP,
                         EmotionTag.TERRIFIED,
                         EmotionTag.TREMBLING,
                         EmotionTag.WHISPER,
-                        EmotionTag.WEEPING,
+                        EmotionTag.SOBBING,
+                        EmotionTag.PLEADING,
                         EmotionTag.SARCASTIC,
+                        EmotionTag.EVIL_LAUGH,
                         EmotionTag.DRAMATIC
                     ).forEach { tag ->
                         FilterChip(
                             selected = selectedEmotion == tag,
-                            onClick = { selectedEmotion = tag },
+                            onClick = {
+                                selectedEmotion = tag
+                                pitchScale = tag.defaultPitch
+                                speakingRate = tag.defaultSpeed
+                                energyLevel = tag.defaultEnergy
+                            },
                             label = { Text(tag.label, style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
@@ -470,7 +479,7 @@ private fun EditSegmentDialog(
                 Slider(
                     value = pitchScale,
                     onValueChange = { pitchScale = it },
-                    valueRange = 0.75f..1.35f
+                    valueRange = 0.70f..1.45f
                 )
                 Text(
                     text = "Speaking Speed: ${String.format(Locale.US, "%.2fx", speakingRate)}",
@@ -479,7 +488,16 @@ private fun EditSegmentDialog(
                 Slider(
                     value = speakingRate,
                     onValueChange = { speakingRate = it },
-                    valueRange = 0.70f..1.45f
+                    valueRange = 0.65f..1.55f
+                )
+                Text(
+                    text = "Emotion Energy / Intensity: ${(energyLevel * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Slider(
+                    value = energyLevel,
+                    onValueChange = { energyLevel = it },
+                    valueRange = 0.20f..1.00f
                 )
             }
         },
@@ -500,7 +518,7 @@ private fun EditSegmentDialog(
                                 fallbackText = trimmed,
                                 fallbackEmotion = selectedEmotion,
                                 fallbackPitch = pitchScale,
-                                fallbackEnergy = segment.energyLevel,
+                                fallbackEnergy = energyLevel,
                                 fallbackSpeed = speakingRate
                             )
                         )
@@ -514,6 +532,7 @@ private fun EditSegmentDialog(
                             emotion = selectedEmotion.name,
                             pitchScale = pitchScale,
                             speakingRate = speakingRate,
+                            energyLevel = energyLevel,
                             syllableCount = estSyllables.coerceAtLeast(1),
                             inflectionCurveJson = updatedCurve
                         )
@@ -533,12 +552,13 @@ private fun EditSegmentDialog(
     if (showNavarasaPicker) {
         NavarasaEmotionPickerDialog(
             initialEmotion = selectedEmotion,
-            title = "Cue Vocal Emotion (36 Navarasas)",
+            title = "Cue Vocal Emotion (54 Navarasas)",
             onDismiss = { showNavarasaPicker = false },
             onSelectEmotion = { picked ->
                 selectedEmotion = picked
                 pitchScale = picked.defaultPitch
                 speakingRate = picked.defaultSpeed
+                energyLevel = picked.defaultEnergy
                 showNavarasaPicker = false
             }
         )

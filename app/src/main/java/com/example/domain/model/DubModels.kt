@@ -128,7 +128,8 @@ enum class RasaCategory(val title: String, val subtitle: String) {
 }
 
 /**
- * 36 Nuanced Vocal Emotions (4 acting shades per Navarasa).
+ * 54 Curated Vocal Emotions (6 acting shades per Navarasa) paired with continuous
+ * VoiceModulationProfile sliders for unlimited vocal expression during synthesis.
  */
 enum class EmotionTag(
     val label: String,
@@ -143,54 +144,72 @@ enum class EmotionTag(
     SERENE("Serene", RasaCategory.SHANTA, "[calmly]", 0.96f, 0.62f, 0.92f),
     STOIC("Stoic", RasaCategory.SHANTA, "[steadily]", 0.90f, 0.75f, 0.94f),
     MEDITATIVE("Meditative", RasaCategory.SHANTA, "[softly]", 0.88f, 0.50f, 0.84f),
+    DEADPAN("Deadpan", RasaCategory.SHANTA, "[flatly]", 0.91f, 0.56f, 0.95f),
+    WISE_SAGE("Wise Sage", RasaCategory.SHANTA, "[calmly]", 0.86f, 0.68f, 0.86f),
 
     // 2. Shringara (Love / Intimacy)
     WHISPER("Whisper", RasaCategory.SHRINGARA, "[whispers]", 0.94f, 0.36f, 0.86f),
     TENDER("Tender", RasaCategory.SHRINGARA, "[warmly]", 0.97f, 0.58f, 0.90f),
     ROMANTIC("Romantic", RasaCategory.SHRINGARA, "[affectionately]", 0.98f, 0.64f, 0.91f),
     YEARNING("Yearning", RasaCategory.SHRINGARA, "[sighs]", 0.95f, 0.54f, 0.86f),
+    SEDUCTIVE("Intimate", RasaCategory.SHRINGARA, "[softly]", 0.92f, 0.44f, 0.84f),
+    SOOTHING("Soothing", RasaCategory.SHRINGARA, "[gently]", 0.96f, 0.52f, 0.87f),
 
     // 3. Hasya (Joy / Humor / Satire)
     HAPPY("Upbeat", RasaCategory.HASYA, "[cheerfully]", 1.08f, 0.86f, 1.06f),
     PLAYFUL("Playful", RasaCategory.HASYA, "[playfully]", 1.10f, 0.84f, 1.08f),
     GIGGLING("Giggling", RasaCategory.HASYA, "[laughing]", 1.14f, 0.88f, 1.12f),
     SARCASTIC("Sarcastic", RasaCategory.HASYA, "[sarcastically]", 1.02f, 0.74f, 0.95f),
+    TEASING("Teasing", RasaCategory.HASYA, "[playfully]", 1.09f, 0.76f, 1.04f),
+    EVIL_LAUGH("Wicked Laugh", RasaCategory.HASYA, "[laughing]", 0.88f, 0.90f, 0.96f),
 
     // 4. Karuna (Sorrow / Grief)
     SAD("Somber", RasaCategory.KARUNA, "[sadly]", 0.89f, 0.52f, 0.86f),
     HEARTBROKEN("Heartbroken", RasaCategory.KARUNA, "[sorrowfully]", 0.86f, 0.48f, 0.82f),
     WEEPING("Weeping", RasaCategory.KARUNA, "[crying]", 0.94f, 0.44f, 0.80f),
     NOSTALGIC("Nostalgic", RasaCategory.KARUNA, "[wistfully]", 0.93f, 0.55f, 0.88f),
+    PLEADING("Pleading", RasaCategory.KARUNA, "[pleadingly]", 1.04f, 0.62f, 0.94f),
+    SOBBING("Sobbing", RasaCategory.KARUNA, "[sobbing]", 0.96f, 0.40f, 0.76f),
 
     // 5. Raudra (Fury / Wrath)
     ANGRY("Fierce", RasaCategory.RAUDRA, "[angrily]", 1.08f, 0.94f, 1.06f),
     RAGE_SHOUT("Rage Shout", RasaCategory.RAUDRA, "[shouting]", 1.20f, 1.00f, 1.14f),
     VENOMOUS("Venomous", RasaCategory.RAUDRA, "[coldly]", 0.92f, 0.86f, 0.92f),
     SNARLING("Snarling", RasaCategory.RAUDRA, "[growling]", 0.84f, 0.92f, 0.96f),
+    THREATENING("Threatening", RasaCategory.RAUDRA, "[menacingly]", 0.82f, 0.88f, 0.86f),
+    FRUSTRATED("Frustrated", RasaCategory.RAUDRA, "[irritated]", 1.05f, 0.86f, 1.10f),
 
     // 6. Veera (Heroic / Courage)
     INTENSE("Intense", RasaCategory.VEERA, "[intensely]", 1.06f, 0.92f, 1.04f),
     COMMANDING("Commanding", RasaCategory.VEERA, "[authoritatively]", 0.92f, 0.94f, 0.96f),
     TRIUMPHANT("Triumphant", RasaCategory.VEERA, "[excited]", 1.12f, 0.96f, 1.08f),
     DEFIANT("Defiant", RasaCategory.VEERA, "[firmly]", 1.03f, 0.90f, 0.98f),
+    BATTLE_CRY("Battle Cry", RasaCategory.VEERA, "[shouting]", 1.18f, 1.00f, 1.16f),
+    TRAILER_DEEP("Trailer Bass", RasaCategory.VEERA, "[dramatically]", 0.78f, 0.94f, 0.84f),
 
     // 7. Bhayanaka (Fear / Panic)
     TERRIFIED("Terrified", RasaCategory.BHAYANAKA, "[scared]", 1.12f, 0.62f, 1.04f),
     TREMBLING("Trembling", RasaCategory.BHAYANAKA, "[nervously]", 1.03f, 0.48f, 0.88f),
     PANICKED("Panicked", RasaCategory.BHAYANAKA, "[panicking]", 1.18f, 0.88f, 1.22f),
     PARANOID("Paranoid", RasaCategory.BHAYANAKA, "[whispers]", 1.04f, 0.42f, 1.08f),
+    STARTLED("Startled", RasaCategory.BHAYANAKA, "[gasps]", 1.16f, 0.78f, 1.18f),
+    HAUNTED("Haunted", RasaCategory.BHAYANAKA, "[eerily]", 0.88f, 0.46f, 0.82f),
 
     // 8. Bibhatsa (Disgust / Scorn)
     DISGUSTED("Disgusted", RasaCategory.BIBHATSA, "[disgusted]", 0.91f, 0.76f, 0.92f),
     MOCKING("Mocking", RasaCategory.BIBHATSA, "[mockingly]", 1.07f, 0.78f, 0.98f),
     BITTER("Bitter", RasaCategory.BIBHATSA, "[bitterly]", 0.88f, 0.74f, 0.90f),
     COLD_SCORN("Cold Scorn", RasaCategory.BIBHATSA, "[scornfully]", 0.90f, 0.70f, 0.88f),
+    CYNICAL("Cynical", RasaCategory.BIBHATSA, "[dryly]", 0.93f, 0.66f, 0.94f),
+    LOATHING("Loathing", RasaCategory.BIBHATSA, "[sneering]", 0.85f, 0.82f, 0.88f),
 
     // 9. Adbhuta (Wonder / Drama)
     DRAMATIC("Dramatic", RasaCategory.ADBHUTA, "[dramatically]", 1.04f, 0.88f, 0.94f),
     AWE_STRUCK("Awe-Struck", RasaCategory.ADBHUTA, "[amazed]", 1.09f, 0.76f, 0.90f),
     BREATHLESS("Breathless", RasaCategory.ADBHUTA, "[gasps]", 1.10f, 0.60f, 1.16f),
-    MYSTERIOUS("Mysterious", RasaCategory.ADBHUTA, "[mysteriously]", 0.92f, 0.54f, 0.85f);
+    MYSTERIOUS("Mysterious", RasaCategory.ADBHUTA, "[mysteriously]", 0.92f, 0.54f, 0.85f),
+    SUSPENSE("Suspense", RasaCategory.ADBHUTA, "[tensely]", 0.95f, 0.58f, 0.84f),
+    ECSTATIC("Ecstatic", RasaCategory.ADBHUTA, "[ecstatic]", 1.16f, 0.95f, 1.14f);
 
     companion object {
         fun fromRaw(raw: String): EmotionTag {
@@ -252,6 +271,151 @@ data class ModulationSettings(
     val bgmBalance: Float = 0.35f,
     val lipOffsetMs: Int = 0
 )
+
+// Continuous studio voice modulation profile going far beyond discrete emotion presets.
+// Persisted in DataStore and applied directly inside the synthesis DSP pipeline.
+data class VoiceModulationProfile(
+    // Pitch offset in musical semitones (-12..+12 st; 0 = neutral).
+    val pitchSemitones: Float = 0f,
+    // Master speaking speed multiplier (0.60x..1.60x).
+    val speedMultiplier: Float = 1.0f,
+    // Scales emotion dynamics, emphasis, and contour depth (0.0..2.0).
+    val emotionIntensity: Float = 1.0f,
+    // Continuous mood axis: -1.0 (dark/sorrow/gritty) .. 0.0 .. +1.0 (bright/warm/joyful).
+    val valence: Float = 0f,
+    // Continuous energy axis: 0.0 (calm/whisper) .. 1.0 (shouting/explosive).
+    val arousal: Float = 0.55f,
+    // Vocal tract thickness / chest formant shift: -1.0 (light/youth) .. +1.0 (deep/baritone).
+    val formantDepth: Float = 0f,
+    // Expressive vibrato / trembling modulation depth (0.0..1.0).
+    val vibratoDepth: Float = 0f,
+    // Aspiration / whisper air texture blended into speech envelope (0.0..1.0).
+    val breathiness: Float = 0.15f,
+    // Low-shelf chest warmth boost (0.0..1.0).
+    val warmth: Float = 0.25f,
+    // High-shelf crisp clarity / air presence (0.0..1.0).
+    val airPresence: Float = 0.35f,
+    // Scales intra-word pitch/loudness dynamic swing (0.0..1.5).
+    val expressionSwing: Float = 0.85f
+) {
+    // Converts semitone shift to linear playback/synthesis pitch ratio.
+    val pitchRatio: Float
+        get() = Math.pow(2.0, pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.50f, 2.00f)
+}
+
+// One-tap continuous modulation archetypes for fast, high-efficiency voice styling.
+enum class ModulationArchetype(
+    val displayName: String,
+    val profile: VoiceModulationProfile
+) {
+    NATURAL(
+        "Natural",
+        VoiceModulationProfile()
+    ),
+    CINEMA_DEEP(
+        "Cinema Deep",
+        VoiceModulationProfile(
+            pitchSemitones = -2.5f,
+            speedMultiplier = 0.92f,
+            emotionIntensity = 1.25f,
+            valence = -0.25f,
+            arousal = 0.60f,
+            formantDepth = 0.65f,
+            warmth = 0.68f,
+            airPresence = 0.28f,
+            expressionSwing = 1.0f
+        )
+    ),
+    HEROIC_PUNCH(
+        "Heroic Punch",
+        VoiceModulationProfile(
+            pitchSemitones = -0.8f,
+            speedMultiplier = 1.06f,
+            emotionIntensity = 1.55f,
+            valence = 0.25f,
+            arousal = 0.90f,
+            formantDepth = 0.35f,
+            warmth = 0.45f,
+            airPresence = 0.58f,
+            expressionSwing = 1.25f
+        )
+    ),
+    INTIMATE_WHISPER(
+        "Whisper",
+        VoiceModulationProfile(
+            pitchSemitones = -1.0f,
+            speedMultiplier = 0.84f,
+            emotionIntensity = 1.15f,
+            valence = 0.10f,
+            arousal = 0.20f,
+            formantDepth = -0.10f,
+            breathiness = 0.78f,
+            warmth = 0.42f,
+            airPresence = 0.65f,
+            expressionSwing = 0.90f
+        )
+    ),
+    DARK_VILLAIN(
+        "Dark Villain",
+        VoiceModulationProfile(
+            pitchSemitones = -4.0f,
+            speedMultiplier = 0.86f,
+            emotionIntensity = 1.65f,
+            valence = -0.78f,
+            arousal = 0.72f,
+            formantDepth = 0.82f,
+            vibratoDepth = 0.16f,
+            breathiness = 0.24f,
+            warmth = 0.72f,
+            airPresence = 0.30f,
+            expressionSwing = 1.20f
+        )
+    ),
+    BRIGHT_YOUTH(
+        "Bright Youth",
+        VoiceModulationProfile(
+            pitchSemitones = 2.8f,
+            speedMultiplier = 1.10f,
+            emotionIntensity = 1.20f,
+            valence = 0.70f,
+            arousal = 0.78f,
+            formantDepth = -0.52f,
+            warmth = 0.18f,
+            airPresence = 0.62f,
+            expressionSwing = 1.10f
+        )
+    ),
+    TRAILER_BASS(
+        "Trailer Bass",
+        VoiceModulationProfile(
+            pitchSemitones = -5.5f,
+            speedMultiplier = 0.82f,
+            emotionIntensity = 1.70f,
+            valence = -0.45f,
+            arousal = 0.82f,
+            formantDepth = 0.95f,
+            warmth = 0.88f,
+            airPresence = 0.42f,
+            expressionSwing = 1.30f
+        )
+    ),
+    PANIC_TREMOR(
+        "Panic Tremor",
+        VoiceModulationProfile(
+            pitchSemitones = 2.2f,
+            speedMultiplier = 1.24f,
+            emotionIntensity = 1.80f,
+            valence = -0.65f,
+            arousal = 0.95f,
+            formantDepth = -0.25f,
+            vibratoDepth = 0.74f,
+            breathiness = 0.42f,
+            warmth = 0.18f,
+            airPresence = 0.50f,
+            expressionSwing = 1.40f
+        )
+    )
+}
 
 // Studio Audio Effects Rack state persisted in DataStore and shared by local DSP & GPU FFmpeg.
 data class AudioFxRackSettings(

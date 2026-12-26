@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AudioFxRackSettings
 import com.example.domain.model.NeuralEngineTuning
+import com.example.domain.model.VoiceModulationProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -26,7 +27,10 @@ data class StudioSettings(
     val enableVisualLipSyncOnColab: Boolean = true,
     val preserveOriginalBgm: Boolean = true,
     val neuralTuning: NeuralEngineTuning = NeuralEngineTuning(),
-    val audioFxRack: AudioFxRackSettings = AudioFxRackSettings()
+    val audioFxRack: AudioFxRackSettings = AudioFxRackSettings(),
+    val modulationProfile: VoiceModulationProfile = VoiceModulationProfile(),
+    val activeOfflineModelId: String = "builtin_minor_offline_tts",
+    val preferBuiltInMinorEngine: Boolean = false
 )
 
 // Reads and writes StudioSettings safely using clamped values on DataStore.
@@ -55,6 +59,19 @@ class SettingsRepository(private val context: Context) {
         val FX_ECHO_DELAY_MS = intPreferencesKey("fx_echo_delay_ms")
         val FX_ECHO_FEEDBACK = floatPreferencesKey("fx_echo_feedback")
         val FX_ECHO_WET = floatPreferencesKey("fx_echo_wet")
+        val MOD_PITCH_ST = floatPreferencesKey("mod_pitch_semitones")
+        val MOD_SPEED = floatPreferencesKey("mod_speed_multiplier")
+        val MOD_INTENSITY = floatPreferencesKey("mod_emotion_intensity")
+        val MOD_VALENCE = floatPreferencesKey("mod_valence")
+        val MOD_AROUSAL = floatPreferencesKey("mod_arousal")
+        val MOD_FORMANT = floatPreferencesKey("mod_formant_depth")
+        val MOD_VIBRATO = floatPreferencesKey("mod_vibrato_depth")
+        val MOD_BREATH = floatPreferencesKey("mod_breathiness")
+        val MOD_WARMTH = floatPreferencesKey("mod_warmth")
+        val MOD_AIR = floatPreferencesKey("mod_air_presence")
+        val MOD_SWING = floatPreferencesKey("mod_expression_swing")
+        val ACTIVE_OFFLINE_MODEL = stringPreferencesKey("active_offline_model_id")
+        val PREFER_MINOR_ENGINE = booleanPreferencesKey("prefer_minor_offline_engine")
     }
 
     // Reactive Flow mapping raw DataStore entries into a typed StudioSettings object.
@@ -85,7 +102,22 @@ class SettingsRepository(private val context: Context) {
                 echoDelayMs = prefs[Keys.FX_ECHO_DELAY_MS] ?: 240,
                 echoFeedback = prefs[Keys.FX_ECHO_FEEDBACK] ?: 0.32f,
                 echoWetMix = prefs[Keys.FX_ECHO_WET] ?: 0.18f
-            )
+            ),
+            modulationProfile = VoiceModulationProfile(
+                pitchSemitones = prefs[Keys.MOD_PITCH_ST] ?: 0f,
+                speedMultiplier = prefs[Keys.MOD_SPEED] ?: 1.0f,
+                emotionIntensity = prefs[Keys.MOD_INTENSITY] ?: 1.0f,
+                valence = prefs[Keys.MOD_VALENCE] ?: 0f,
+                arousal = prefs[Keys.MOD_AROUSAL] ?: 0.55f,
+                formantDepth = prefs[Keys.MOD_FORMANT] ?: 0f,
+                vibratoDepth = prefs[Keys.MOD_VIBRATO] ?: 0f,
+                breathiness = prefs[Keys.MOD_BREATH] ?: 0.15f,
+                warmth = prefs[Keys.MOD_WARMTH] ?: 0.25f,
+                airPresence = prefs[Keys.MOD_AIR] ?: 0.35f,
+                expressionSwing = prefs[Keys.MOD_SWING] ?: 0.85f
+            ),
+            activeOfflineModelId = prefs[Keys.ACTIVE_OFFLINE_MODEL] ?: "builtin_minor_offline_tts",
+            preferBuiltInMinorEngine = prefs[Keys.PREFER_MINOR_ENGINE] ?: false
         )
     }
 
@@ -144,6 +176,37 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.FX_ECHO_DELAY_MS] = fx.echoDelayMs.coerceIn(60, 750)
             prefs[Keys.FX_ECHO_FEEDBACK] = fx.echoFeedback.coerceIn(0f, 0.78f)
             prefs[Keys.FX_ECHO_WET] = fx.echoWetMix.coerceIn(0f, 0.75f)
+        }
+    }
+
+    // Clamps and saves continuous VoiceModulationProfile parameters.
+    suspend fun updateModulationProfile(profile: VoiceModulationProfile) {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.MOD_PITCH_ST] = profile.pitchSemitones.coerceIn(-12f, 12f)
+            prefs[Keys.MOD_SPEED] = profile.speedMultiplier.coerceIn(0.60f, 1.60f)
+            prefs[Keys.MOD_INTENSITY] = profile.emotionIntensity.coerceIn(0f, 2f)
+            prefs[Keys.MOD_VALENCE] = profile.valence.coerceIn(-1f, 1f)
+            prefs[Keys.MOD_AROUSAL] = profile.arousal.coerceIn(0f, 1f)
+            prefs[Keys.MOD_FORMANT] = profile.formantDepth.coerceIn(-1f, 1f)
+            prefs[Keys.MOD_VIBRATO] = profile.vibratoDepth.coerceIn(0f, 1f)
+            prefs[Keys.MOD_BREATH] = profile.breathiness.coerceIn(0f, 1f)
+            prefs[Keys.MOD_WARMTH] = profile.warmth.coerceIn(0f, 1f)
+            prefs[Keys.MOD_AIR] = profile.airPresence.coerceIn(0f, 1f)
+            prefs[Keys.MOD_SWING] = profile.expressionSwing.coerceIn(0f, 1.5f)
+        }
+    }
+
+    // Saves active offline model ID (built-in minor engine, Piper ONNX, or custom file).
+    suspend fun updateActiveOfflineModel(modelId: String) {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_OFFLINE_MODEL] = modelId
+        }
+    }
+
+    // Toggles whether synthesis defaults to the built-in zero-quota minor offline engine.
+    suspend fun updatePreferBuiltInMinorEngine(enabled: Boolean) {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.PREFER_MINOR_ENGINE] = enabled
         }
     }
 }

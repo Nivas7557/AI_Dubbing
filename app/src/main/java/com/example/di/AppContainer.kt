@@ -8,10 +8,12 @@ import com.example.ai.GeminiDubbingService
 import com.example.audio.BgmVocalSuppressor
 import com.example.audio.MicGuideRecorder
 import com.example.audio.OnDeviceDubSynthesizer
+import com.example.audio.OnnxPiperEngine
 import com.example.audio.VideoMetadataInspector
 import com.example.data.local.DubProjectRepository
 import com.example.data.local.SettingsRepository
 import com.example.data.local.VoxDubDatabase
+import com.example.data.models.OfflineModelManager
 import com.example.media.Mp4ExportManager
 import com.example.network.ColabWorkerClient
 
@@ -32,12 +34,16 @@ class AppContainer(context: Context) {
     val bgmVocalSuppressor by lazy { BgmVocalSuppressor(appContext) }
     // Firebase AI Logic Gemini multimodal script & emotion analyzer.
     val geminiDubbingService by lazy { GeminiDubbingService(appContext) }
-    // Option 1 local TTS synthesizer with caching, batching, DSP timber & FX rack.
-    val onDeviceSynthesizer by lazy { OnDeviceDubSynthesizer(appContext) }
+    // Embedded C++ ONNX Runtime brain executing downloaded Piper .onnx models offline.
+    val onnxPiperEngine by lazy { OnnxPiperEngine() }
+    // Option 1 local TTS synthesizer with frame-aligned mapping, chunked offline engine & FX rack.
+    val onDeviceSynthesizer by lazy { OnDeviceDubSynthesizer(appContext, onnxPiperEngine) }
     // Microphone WAV recorder for per-cue human ADR acting guides.
     val micGuideRecorder by lazy { MicGuideRecorder(appContext) }
     // Media3 Transformer MP4 exporter saving dubbed videos to Movies/VoxDub.
     val mp4ExportManager by lazy { Mp4ExportManager(appContext) }
     // Retrofit/OkHttp client talking to the Option 2 remote GPU cloning worker.
     val colabWorkerClient by lazy { ColabWorkerClient(appContext) }
+    // One-time offline model downloader & custom AI engine registry.
+    val offlineModelManager by lazy { OfflineModelManager(appContext) }
 }

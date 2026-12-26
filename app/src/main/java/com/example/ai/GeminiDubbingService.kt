@@ -55,7 +55,7 @@ data class GeminiDubbingAnalysis(
 // Multimodal Gemini client producing structured JSON dubbing scripts via Firebase AI Logic.
 class GeminiDubbingService(private val context: Context) {
 
-    // Enforces strict JSON output matching DialogueSegmentEntity fields and 36 Navarasa emotions.
+    // Enforces strict JSON output matching DialogueSegmentEntity fields and 54 Navarasa emotions.
     private val dubbingSchema = Schema.obj(
         properties = mapOf(
             "detectedSourceLanguage" to Schema.string(
@@ -72,12 +72,12 @@ class GeminiDubbingService(private val context: Context) {
                         "speakerId" to Schema.string(description = "Consistent speaker label including detected gender/timbre, e.g. Hero (Male Baritone), Speaker 2 (Warm Female), Narrator (Male)"),
                         "originalText" to Schema.string(description = "Transcribed original spoken line"),
                         "dubbedText" to Schema.string(
-                            description = "Pure spoken OTT dialogue in target language with natural punctuation matching emotional beats and speaking window, without stage directions or brackets"
+                            description = "Concise, punchy OTT dialogue in target language strictly sized to fit (endMs - startMs) seconds at natural speaking speed, without stage directions or brackets"
                         ),
                         "syllableCount" to Schema.integer(description = "Approximate syllable count of dubbedText"),
                         "emotion" to Schema.enumeration(
                             values = EmotionTag.entries.map { it.name },
-                            description = "Dominant vocal Navarasa emotion of this segment (choose from the 36 acting emotions)"
+                            description = "Dominant vocal Navarasa emotion of this segment (choose from the 54 acting emotions)"
                         ),
                         "pitchScale" to Schema.double(description = "Relative vocal pitch multiplier between 0.75 and 1.30"),
                         "speakingRate" to Schema.double(description = "Relative speaking cadence multiplier between 0.80 and 1.30"),
@@ -166,15 +166,16 @@ class GeminiDubbingService(private val context: Context) {
             - Detected natural silence gaps: ${telemetry.detectedPausesCount}
             - Target dubbing language: ${targetLanguage.displayName} (${targetLanguage.localeTag})
 
-            CRITICAL OTT DUBBING & BEAT MODULATION RULES:
-            1. Do NOT produce flat literal word-for-word translation. Write natural, impactful, emotion-preserving ${targetLanguage.displayName} cinema dialogue.
-            2. INTRA-SENTENCE PROSODY SPLITTING (CRITICAL): Never lump contrasting vocal deliveries into one flat segment! Whenever a speaker shifts volume, speed, pitch, or emotion inside a line—for example shouting "YOU!" loudly/high and then dropping slowly to "...are scared"—SPLIT it into consecutive micro-beat segments at the exact millisecond change:
+            CRITICAL OTT DUBBING, LIP-MATCH LENGTH & BEAT MODULATION RULES:
+            1. Do NOT produce verbose literal word-for-word translation! Write short, natural, punchy ${targetLanguage.displayName} cinema dialogue that matches the speaker's exact duration window.
+            2. STRICT DURATION BUDGET (MOST IMPORTANT): Spoken ${targetLanguage.displayName} words are longer than English. Keep each line's length under ~12 non-space characters per second (roughly 2-3 short words per second) of (endMs - startMs)! Never put a 65-character sentence inside a 2.5-second cue — shorten/adapt phrasing so it reads completely and naturally without cutting off!
+            3. INTRA-SENTENCE PROSODY SPLITTING: Whenever a speaker shifts volume, speed, pitch, or emotion inside a line—for example shouting "YOU!" loudly/high and then dropping slowly to "...are scared"—SPLIT it into consecutive micro-beat segments at the exact millisecond change:
                - Loud/high emphasis beat -> emotion=ANGRY or INTENSE, pitchScale=1.12..1.25, speakingRate=1.05..1.20, energyLevel=0.90..1.0
-               - Slow/soft trailing beat -> emotion=WHISPER or SAD or DRAMATIC, pitchScale=0.80..0.92, speakingRate=0.75..0.88, energyLevel=0.25..0.45, pauseBeforeMs=90..220
-            3. Identify distinct speakers consistently using speakerId with gender/timbre (e.g., "Hero (Male Baritone)", "Speaker 2 (Female)").
-            4. Match exact timing windows [startMs, endMs] inside 0..${telemetry.durationMs} ms with natural pauses, skipping pure music/song sections.
-            5. Keep syllable pacing aligned to each beat and write pure spoken ${targetLanguage.displayName} text with natural punctuation (!, ..., ?) and no bracketed tags.
-            6. If the clip has little or no speech, still return at least 1 segment describing or narrating the scene within [0, ${minOf(telemetry.durationMs, 4000L)}].
+               - Slow/soft trailing beat -> emotion=WHISPER or SAD or DRAMATIC, pitchScale=0.80..0.92, speakingRate=0.75..0.88, energyLevel=0.25..0.45, pauseBeforeMs=80..180
+            4. Identify distinct speakers consistently using speakerId with gender/timbre (e.g., "Hero (Male Baritone)", "Speaker 2 (Female)").
+            5. Match exact timing windows [startMs, endMs] inside 0..${telemetry.durationMs} ms without creating unnecessary dead gaps between continuous spoken phrases. Avoid ultra-tiny segments under 700 ms unless it is a sharp exclamation.
+            6. Write pure spoken ${targetLanguage.displayName} text with natural punctuation (!, ..., ?) and no bracketed tags.
+            7. If the clip has little or no speech, still return at least 1 segment describing or narrating the scene within [0, ${minOf(telemetry.durationMs, 4000L)}].
         """.trimIndent()
 
         verifyAppCheckBeforeAiCall(context)
