@@ -82,6 +82,12 @@ class DubProjectViewModel(
     val settings: StateFlow<StudioSettings> = container.settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StudioSettings())
 
+    val offlineModelsState = container.offlineModelManager.uiState
+
+    fun getInstalledWhisperName(): String? = container.offlineModelManager.getInstalledWhisperBundle()?.first?.name
+
+    fun hasPartialWhisperEncoderOnly(): Boolean = container.offlineModelManager.hasPartialWhisperEncoderOnly()
+
     private val _pipelineState = MutableStateFlow<PipelineUiState>(PipelineUiState.Idle)
     val pipelineState: StateFlow<PipelineUiState> = _pipelineState.asStateFlow()
 
@@ -123,6 +129,9 @@ class DubProjectViewModel(
 
     private val _segmentWaveforms = MutableStateFlow<Map<Long, SegmentWaveformData>>(emptyMap())
     val segmentWaveforms: StateFlow<Map<Long, SegmentWaveformData>> = _segmentWaveforms.asStateFlow()
+
+    private val _timelineWaveforms = MutableStateFlow(com.example.audio.VideoMetadataInspector.TimelineWaveforms())
+    val timelineWaveforms: StateFlow<com.example.audio.VideoMetadataInspector.TimelineWaveforms> = _timelineWaveforms.asStateFlow()
 
     private val _adrGuideFiles = MutableStateFlow<Map<Long, String>>(emptyMap())
     val adrGuideFiles: StateFlow<Map<Long, String>> = _adrGuideFiles.asStateFlow()
@@ -246,6 +255,7 @@ class DubProjectViewModel(
                     colabVideoPath = null,
                     isolatedBgmPath = result.bgmWavFile.absolutePath
                 )
+                loadTimelineWaveforms(forceRefresh = true)
             }
         }
     }
@@ -468,6 +478,88 @@ class DubProjectViewModel(
                 endMs = segment.endMs
             )
             _segmentWaveforms.value = _segmentWaveforms.value + (segment.id to data)
+        }
+    }
+
+    private var timelineWaveformLoadedForKey: String? = null
+    fun loadTimelineWaveforms(forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            val current = project.value ?: container.projectRepository.getProject(projectId) ?: return@launch
+            val key = "${current.videoUri}|${_cleanBgmPath.value}|${current.dubbedAudioPath}|${current.colabResultVideoPath}"
+            if (!forceRefresh && timelineWaveformLoadedForKey == key && _timelineWaveforms.value.originalBars.isNotEmpty()) {
+                return@launch
+            }
+            timelineWaveformLoadedForKey = key
+            val dur = current.durationMs.coerceAtLeast(_playbackState.value.durationMs).coerceAtLeast(1000L)
+            val peaks = container.metadataInspector.extractTimelineWaveforms(
+                originalVideoUriString = current.videoUri,
+                bgmWavPath = _cleanBgmPath.value,
+                dubbedAudioPath = current.dubbedAudioPath,
+                colabVideoPath = current.colabResultVideoPath,
+                durationMs = dur,
+                bucketCount = 180
+            )
+            _timelineWaveforms.value = peaks
+        }
+    }
+
+    fun updateSegmentTiming(segmentId: Long, newStartMs: Long, newEndMs: Long) {
+        viewModelScope.launch {
+            val currentProj = project.value ?: container.projectRepository.getProject(projectId)
+            val maxDur = (currentProj?.durationMs ?: 0L).coerceAtLeast(_playbackState.value.durationMs)
+                .coerceAtLeast(newEndMs)
+            val clampedStart = newStartMs.coerceIn(0L, (maxDur - 250L).coerceAtLeast(0L))
+            val clampedEnd = newEndMs.coerceIn(clampedStart + 250L, maxDur)
+            val seg = container.projectRepository.getSegments(projectId)
+                .firstOrNull { it.id == segmentId } ?: return@launch
+            if (seg.startMs == clampedStart && seg.endMs == clampedEnd) return@launch
+            container.projectRepository.updateSegment(
+                seg.copy(startMs = clampedStart, endMs = clampedEnd)
+            )
+            val updatedList = container.projectRepository.getSegments(projectId)
+            syncTimelineSpans(updatedList)
+        }
+    }
+
+    fun updateSegmentPitchScale(segmentId: Long, newPitchScale: Float) {
+        val clamped = newPitchScale.coerceIn(0.75f, 1.35f)
+        viewModelScope.launch {
+            val seg = container.projectRepository.getSegments(projectId)
+                .firstOrNull { it.id == segmentId } ?: return@launch
+            val updatedCurve = decodeWordInflections(
+                json = seg.inflectionCurveJson,
+                fallbackText = seg.dubbedText,
+                fallbackEmotion = EmotionTag.fromRaw(seg.emotion),
+                fallbackPitch = clamped,
+                fallbackEnergy = seg.energyLevel,
+                fallbackSpeed = seg.speakingRate
+            ).map { pt ->
+                pt.copy(pitchMultiplier = clamped, endPitchMultiplier = clamped)
+            }
+            container.projectRepository.updateSegment(
+                seg.copy(pitchScale = clamped, inflectionCurveJson = encodeWordInflections(updatedCurve))
+            )
+        }
+    }
+
+    fun updateSegmentSpeakingRate(segmentId: Long, newRate: Float) {
+        val clamped = newRate.coerceIn(0.70f, 1.45f)
+        viewModelScope.launch {
+            val seg = container.projectRepository.getSegments(projectId)
+                .firstOrNull { it.id == segmentId } ?: return@launch
+            val updatedCurve = decodeWordInflections(
+                json = seg.inflectionCurveJson,
+                fallbackText = seg.dubbedText,
+                fallbackEmotion = EmotionTag.fromRaw(seg.emotion),
+                fallbackPitch = seg.pitchScale,
+                fallbackEnergy = seg.energyLevel,
+                fallbackSpeed = clamped
+            ).map { pt ->
+                pt.copy(startSpeed = clamped, endSpeed = clamped)
+            }
+            container.projectRepository.updateSegment(
+                seg.copy(speakingRate = clamped, inflectionCurveJson = encodeWordInflections(updatedCurve))
+            )
         }
     }
 
@@ -873,50 +965,118 @@ class DubProjectViewModel(
         }
     }
 
-    // Builds frame-aligned starter cues from extracted audio VAD bursts with zero Gemini / App Check calls.
+    // Builds frame-aligned cues and transcribes real speech offline via Whisper ONNX when installed.
     fun buildOfflineAcousticCues(targetLanguage: DubLanguage) {
         viewModelScope.launch {
             val current = container.projectRepository.getProject(projectId) ?: return@launch
-            _pipelineState.value = PipelineUiState.Working("Scanning extracted audio for speech bursts (0 quota)...", 35)
+            container.offlineModelManager.refreshInventory()
+            val whisperBundle = container.offlineModelManager.getInstalledWhisperBundle()
+            val partialWhisperOnly = container.offlineModelManager.hasPartialWhisperEncoderOnly()
+            _pipelineState.value = PipelineUiState.Working(
+                if (whisperBundle != null) {
+                    "Extracting audio & speech bursts for ${whisperBundle.first.name}..."
+                } else {
+                    "Scanning extracted audio for speech bursts (0 quota)..."
+                },
+                20
+            )
             try {
                 val videoFile = File(current.videoUri)
                 val videoUri = if (videoFile.exists()) Uri.fromFile(videoFile) else Uri.parse(current.videoUri)
-                val payload = container.metadataInspector.prepareAudioFirstPayloadForGemini(
+                val extracted = container.metadataInspector.extractAudioSamplesAndWindows(
                     uri = videoUri,
                     expectedDurationMs = current.durationMs
                 )
                 val safeDurationMs = current.durationMs.coerceAtLeast(1000L)
-                val validWindows = payload.speechWindows
+                val validWindows = extracted.speechWindows
                     .filter { it.startMs < safeDurationMs - 250L }
                     .map { w ->
                         val s = w.startMs.coerceIn(0L, (safeDurationMs - 300L).coerceAtLeast(0L))
                         val e = w.endMs.coerceIn(s + 300L, safeDurationMs)
                         w.copy(startMs = s, endMs = e)
                     }
+
+                var transcribedCount = 0
+                val langCounts = mutableMapOf<String, Int>()
+                val preferredSrc = current.sourceLanguage.takeUnless {
+                    it.isBlank() || it.equals("auto", true) || it.startsWith("auto-", true)
+                }
+
                 val createdSegments = if (validWindows.isNotEmpty()) {
-                    validWindows.mapIndexed { idx, w ->
+                    val out = ArrayList<DialogueSegmentEntity>(validWindows.size)
+                    validWindows.forEachIndexed { idx, w ->
                         val durSec = ((w.endMs - w.startMs).coerceAtLeast(250L)) / 1000.0
-                        DialogueSegmentEntity(
-                            projectId = projectId,
-                            orderIndex = idx,
-                            startMs = w.startMs,
-                            endMs = w.endMs,
-                            speakerId = if (w.avgPitchHz > 175f) "Speaker 1 (Female)" else "Speaker 1",
-                            originalText = "Speech burst #${idx + 1} (${String.format(java.util.Locale.US, "%.1fs", durSec)})",
-                            dubbedText = "",
-                            syllableCount = 6,
-                            emotion = when (w.tempoHint) {
-                                "intense/fast" -> EmotionTag.INTENSE.name
-                                "soft/intimate" -> EmotionTag.SERENE.name
-                                "steady/dense" -> EmotionTag.COMMANDING.name
-                                else -> EmotionTag.NEUTRAL.name
-                            },
-                            pitchScale = (w.avgPitchHz / current.detectedPitchHz.coerceAtLeast(90f)).coerceIn(0.84f, 1.18f),
-                            speakingRate = if (w.tempoHint == "intense/fast") 1.10f else 1.0f,
-                            pauseBeforeMs = if (idx == 0) 0 else (w.startMs - validWindows[idx - 1].endMs).toInt().coerceAtLeast(0),
-                            energyLevel = w.peakRms.coerceIn(0.35f, 1.0f)
+                        var spokenText = ""
+
+                        if (whisperBundle != null && extracted.pcmSamples.isNotEmpty()) {
+                            val pct = 25 + (((idx + 1).toFloat() / validWindows.size.coerceAtLeast(1)) * 68f).toInt()
+                            _pipelineState.value = PipelineUiState.Working(
+                                "Transcribing burst ${idx + 1}/${validWindows.size} offline (${whisperBundle.first.tierLabel})...",
+                                pct
+                            )
+                            val sr = extracted.sampleRate
+                            // Add a small 120ms pre/post pad so leading/trailing consonants aren't clipped.
+                            val padSamples = (sr * 0.12).toInt()
+                            val sIdx = (((w.startMs / 1000.0) * sr).toInt() - padSamples)
+                                .coerceIn(0, (extracted.pcmSamples.size - 1).coerceAtLeast(0))
+                            val eIdx = (((w.endMs / 1000.0) * sr).toInt() + padSamples)
+                                .coerceIn((sIdx + 1).coerceAtMost(extracted.pcmSamples.size), extracted.pcmSamples.size)
+                            val slice = if (eIdx > sIdx) extracted.pcmSamples.copyOfRange(sIdx, eIdx) else ShortArray(0)
+
+                            if (slice.isNotEmpty()) {
+                                val (enc, dec, tok) = whisperBundle.second
+                                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                    container.whisperOnnxEngine.transcribeWindow(
+                                        encoderFile = enc,
+                                        decoderFile = dec,
+                                        tokenizerFile = tok,
+                                        pcmSamples = slice,
+                                        sampleRate = sr,
+                                        preferredLangCode = preferredSrc
+                                    )
+                                }
+                                if (res.text.isNotBlank()) {
+                                    spokenText = res.text
+                                    transcribedCount++
+                                    if (res.detectedLangCode.isNotBlank()) {
+                                        langCounts[res.detectedLangCode] = (langCounts[res.detectedLangCode] ?: 0) + 1
+                                    }
+                                }
+                            }
+                        }
+
+                        val estSyllables = if (spokenText.isNotBlank()) {
+                            spokenText.split(Regex("\\s+")).count { it.isNotBlank() }.coerceAtLeast(2) * 2
+                        } else {
+                            6
+                        }
+
+                        out.add(
+                            DialogueSegmentEntity(
+                                projectId = projectId,
+                                orderIndex = idx,
+                                startMs = w.startMs,
+                                endMs = w.endMs,
+                                speakerId = if (w.avgPitchHz > 175f) "Speaker 1 (Female)" else "Speaker 1",
+                                originalText = spokenText.ifBlank {
+                                    "Speech burst #${idx + 1} (${String.format(java.util.Locale.US, "%.1fs", durSec)})"
+                                },
+                                dubbedText = "",
+                                syllableCount = estSyllables,
+                                emotion = when (w.tempoHint) {
+                                    "intense/fast" -> EmotionTag.INTENSE.name
+                                    "soft/intimate" -> EmotionTag.SERENE.name
+                                    "steady/dense" -> EmotionTag.COMMANDING.name
+                                    else -> EmotionTag.NEUTRAL.name
+                                },
+                                pitchScale = (w.avgPitchHz / current.detectedPitchHz.coerceAtLeast(90f)).coerceIn(0.84f, 1.18f),
+                                speakingRate = if (w.tempoHint == "intense/fast") 1.10f else 1.0f,
+                                pauseBeforeMs = if (idx == 0) 0 else (w.startMs - validWindows[idx - 1].endMs).toInt().coerceAtLeast(0),
+                                energyLevel = w.peakRms.coerceIn(0.35f, 1.0f)
+                            )
                         )
                     }
+                    out
                 } else {
                     listOf(
                         DialogueSegmentEntity(
@@ -936,16 +1096,28 @@ class DubProjectViewModel(
                         )
                     )
                 }
+
+                val detectedSource = langCounts.maxByOrNull { it.value }?.key ?: current.sourceLanguage
                 container.projectRepository.replaceSegments(projectId, createdSegments)
                 container.projectRepository.updateProject(
                     current.copy(
+                        sourceLanguage = detectedSource,
                         targetLanguageCode = targetLanguage.isoCode,
                         status = ProjectStatus.SCRIPT_READY.name,
                         errorMessage = null
                     )
                 )
                 _pipelineState.value = PipelineUiState.Idle
-                _studioNotice.value = "Created ${createdSegments.size} offline timing cues from audio! Tap Edit or Mic ADR to add lines."
+                _studioNotice.value = when {
+                    whisperBundle != null && transcribedCount > 0 ->
+                        "Transcribed $transcribedCount/${createdSegments.size} cues offline (${whisperBundle.first.name})! Tap Translate Offline (${targetLanguage.displayName}) next."
+                    whisperBundle != null ->
+                        "Detected ${createdSegments.size} bursts, but Whisper returned blank text (try Whisper Base/Small or clearer audio)."
+                    partialWhisperOnly ->
+                        "Whisper decoder & tokenizer missing! Open Offline AI Brains -> tap Retry Download to enable live offline speech-to-text."
+                    else ->
+                        "Found ${createdSegments.size} timing bursts. Download 'Whisper Tiny • Live STT' in Offline AI Brains to convert speech to real text."
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

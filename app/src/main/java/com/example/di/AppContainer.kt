@@ -49,4 +49,6 @@ class AppContainer(context: Context) {
     val offlineModelManager by lazy { OfflineModelManager(appContext) }
     // Free zero-quota on-device offline translator powered by Google ML Kit Translate.
     val offlineTranslatorService by lazy { OfflineTranslatorService() }
+    // Embedded C++ ONNX Runtime Whisper STT engine transcribing speech bursts offline.
+    val whisperOnnxEngine by lazy { com.example.audio.WhisperOnnxEngine() }
 }

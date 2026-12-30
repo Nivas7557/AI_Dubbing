@@ -840,6 +840,21 @@ jobs:
           echo "APP_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "Assigned versionName=${VERSION}, strictly monotonic versionCode=${VERSION_CODE} (prev max=${PREV_VC})"
 
+      - name: Restore google-services.json from Secret (if missing)
+        if: steps.keystore.outputs.duplicate_commit != 'true'
+        env:
+          GS_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -s "app/google-services.json" ]; then
+            echo "Found app/google-services.json in repository."
+          elif [ -n "${GS_JSON_B64:-}" ]; then
+            printf '%s' "$GS_JSON_B64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          else
+            echo "::warning::app/google-services.json is missing! Gemini AI will be disabled in this APK. Commit app/google-services.json to your private repo or add GOOGLE_SERVICES_JSON_BASE64 secret."
+          fi
+
       - name: Build Official Test APK(s)
         if: steps.keystore.outputs.duplicate_commit != 'true'
         env:

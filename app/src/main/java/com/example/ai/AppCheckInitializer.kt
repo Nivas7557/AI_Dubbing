@@ -141,7 +141,7 @@ suspend fun verifyAppCheckBeforeAiCall(context: Context) {
     } else {
         FirebaseApp.getInstance()
     } ?: throw IllegalStateException(
-        "Firebase is not configured in this APK build (missing app/google-services.json)."
+        "Firebase is not configured in this APK build (missing app/google-services.json). Commit it to your private repo or add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets and rebuild — or use Offline Mode."
     )
 
     val projectId = app.options.projectId ?: "ai-dubbing-a94f7"

@@ -254,7 +254,9 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
                     }
                 },
                 onFailure = { err ->
-                    onResult(err.localizedMessage ?: "Model download failed.")
+                    if (err !is kotlinx.coroutines.CancellationException) {
+                        onResult(err.localizedMessage ?: "Model download failed.")
+                    }
                 }
             )
         }
@@ -263,6 +265,10 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
 
     fun pauseModelDownload(modelId: String) {
         container.offlineModelManager.pauseDownload(modelId)
+    }
+
+    fun pauseAllModelDownloads() {
+        container.offlineModelManager.pauseAllDownloads()
     }
 
     fun resumeModelDownload(spec: OfflineModelSpec, onResult: (String) -> Unit) {
@@ -282,7 +288,9 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
                     onResult("Saved custom engine: ${spec.name}")
                 },
                 onFailure = { err ->
-                    onResult(err.localizedMessage ?: "Custom engine download failed.")
+                    if (err !is kotlinx.coroutines.CancellationException) {
+                        onResult(err.localizedMessage ?: "Custom engine download failed.")
+                    }
                 }
             )
         }

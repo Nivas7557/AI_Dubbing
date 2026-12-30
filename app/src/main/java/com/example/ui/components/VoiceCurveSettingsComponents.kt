@@ -49,7 +49,8 @@ import java.util.Locale
 @Composable
 fun OfflinePipelineOverviewCard(
     installedTranslateCount: Int,
-    installedOnnxCount: Int
+    installedOnnxCount: Int,
+    installedWhisperCount: Int = 0
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -68,12 +69,21 @@ fun OfflinePipelineOverviewCard(
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "What runs 100% free & offline on your phone today vs optional companion AI brains:",
+                text = "All 3 offline stages run 100% free & on-device on your phone:",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             PipelineStageRow("1. Audio Extract", "MediaCodec PCM + bursts", "LIVE", isLive = true)
-            PipelineStageRow("2. Audio -> Text (STT)", "Whisper Tiny/Base/Small ONNX", "COMPANION", isLive = false)
+            PipelineStageRow(
+                "2. Audio -> Text (STT)",
+                if (installedWhisperCount > 0) {
+                    "Whisper ONNX ($installedWhisperCount ready)"
+                } else {
+                    "Whisper Tiny/Base/Small ONNX"
+                },
+                "LIVE",
+                isLive = true
+            )
             PipelineStageRow(
                 "3. Offline Translate",
                 "ML Kit packs ($installedTranslateCount ready)",

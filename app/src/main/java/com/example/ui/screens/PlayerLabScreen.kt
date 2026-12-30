@@ -110,6 +110,7 @@ fun PlayerLabScreen(
     val neuralTuning by viewModel.neuralTuning.collectAsStateWithLifecycle()
     val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
     val segmentWaveforms by viewModel.segmentWaveforms.collectAsStateWithLifecycle()
+    val timelineWaveforms by viewModel.timelineWaveforms.collectAsStateWithLifecycle()
     val adrGuideFiles by viewModel.adrGuideFiles.collectAsStateWithLifecycle()
     val recordingAdrSegmentId by viewModel.recordingAdrSegmentId.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -149,6 +150,12 @@ fun PlayerLabScreen(
 
     LaunchedEffect(segments) {
         viewModel.syncTimelineSpans(segments)
+    }
+
+    LaunchedEffect(activeTab, currentProject.videoUri, currentProject.dubbedAudioPath) {
+        if (activeTab == StudioTab.MIXER) {
+            viewModel.loadTimelineWaveforms()
+        }
     }
 
     Scaffold(
@@ -450,12 +457,17 @@ fun PlayerLabScreen(
                                         segments = segments,
                                         hasCleanBgm = playbackState.hasCleanBgm,
                                         mixState = trackMixState,
+                                        waveforms = timelineWaveforms,
                                         onSeekTo = viewModel::seekTo,
                                         onToggleMute = viewModel::toggleTrackMute,
                                         onToggleSolo = viewModel::toggleTrackSolo,
                                         onVolumeChange = viewModel::updateTrackVolume,
                                         onResetMix = viewModel::resetTimelineMix,
-                                        onCueClick = { cue -> viewModel.seekTo(cue.startMs) }
+                                        onCueClick = { cue -> viewModel.seekTo(cue.startMs) },
+                                        onUpdateSegmentTiming = viewModel::updateSegmentTiming,
+                                        onUpdateSegmentPitch = viewModel::updateSegmentPitchScale,
+                                        onUpdateSegmentSpeed = viewModel::updateSegmentSpeakingRate,
+                                        onOpenCurveEditor = { activeTab = StudioTab.PITCH }
                                     )
                                 }
                                 item {

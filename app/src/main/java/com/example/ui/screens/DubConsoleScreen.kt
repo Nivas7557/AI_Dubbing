@@ -80,6 +80,7 @@ import com.example.ui.components.ConsoleAudioHeroCard
 import com.example.ui.components.ConsoleWorkflow
 import com.example.ui.components.ConsoleWorkflowSelector
 import com.example.ui.components.DialogueCueCard
+import com.example.ui.components.MultiTrackTimelineCard
 import com.example.ui.components.QuotaLimitBannerCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VoicePersonaDropdownPicker
@@ -111,6 +112,19 @@ fun DubConsoleScreen(
     val recordingAdrSegmentId by viewModel.recordingAdrSegmentId.collectAsStateWithLifecycle()
     val actorSamplePath by viewModel.actorSamplePath.collectAsStateWithLifecycle()
     val studioNotice by viewModel.studioNotice.collectAsStateWithLifecycle()
+    val offlineModelsState by viewModel.offlineModelsState.collectAsStateWithLifecycle()
+    val timelineWaveforms by viewModel.timelineWaveforms.collectAsStateWithLifecycle()
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val trackMixState by viewModel.trackMixState.collectAsStateWithLifecycle()
+    val installedWhisperName = remember(offlineModelsState) { viewModel.getInstalledWhisperName() }
+    val partialWhisperOnly = remember(offlineModelsState) { viewModel.hasPartialWhisperEncoderOnly() }
+    var showInlineTimeline by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(showInlineTimeline, segments.size) {
+        if (showInlineTimeline && segments.isNotEmpty()) {
+            viewModel.loadTimelineWaveforms()
+        }
+    }
 
     LaunchedEffect(studioNotice) {
         val note = studioNotice ?: return@LaunchedEffect
@@ -327,6 +341,30 @@ fun DubConsoleScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
                             when (activeWorkflow) {
                                 ConsoleWorkflow.FREE_OFFLINE -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = when {
+                                            installedWhisperName != null -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                            partialWhisperOnly -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                installedWhisperName != null -> "LIVE STT Ready • $installedWhisperName"
+                                                partialWhisperOnly -> "Whisper incomplete (encoder only) • Tap Offline AI Brains -> Retry Download"
+                                                else -> "No STT model downloaded yet • Download 'Whisper Tiny • Live STT' below to convert speech to text"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = when {
+                                                installedWhisperName != null -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                partialWhisperOnly -> MaterialTheme.colorScheme.onTertiaryContainer
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        )
+                                    }
                                     Button(
                                         onClick = { viewModel.buildOfflineAcousticCues(targetLanguage) },
                                         enabled = !isBusy,
@@ -335,7 +373,15 @@ fun DubConsoleScreen(
                                     ) {
                                         Icon(StudioIcons.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text(if (segments.isEmpty()) "Auto-Detect Cues Offline" else "Re-Scan Audio Cues", maxLines = 1)
+                                        Text(
+                                            when {
+                                                installedWhisperName != null && segments.isEmpty() -> "Detect & Transcribe Offline"
+                                                installedWhisperName != null -> "Re-Transcribe Offline (Whisper)"
+                                                segments.isEmpty() -> "Auto-Detect Cues Offline"
+                                                else -> "Re-Scan Audio Cues"
+                                            },
+                                            maxLines = 1
+                                        )
                                     }
                                     if (segments.isNotEmpty()) {
                                         FilledTonalButton(
@@ -523,11 +569,51 @@ fun DubConsoleScreen(
 
                 if (segments.isNotEmpty()) {
                     item {
-                        Text(
-                            text = "Script Cues (${segments.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Script Cues (${segments.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FilledTonalButton(
+                                onClick = { showInlineTimeline = !showInlineTimeline },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("console_toggle_timeline_button")
+                            ) {
+                                Icon(StudioIcons.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (showInlineTimeline) "Hide Timeline" else "Timeline", maxLines = 1)
+                            }
+                        }
+                    }
+                    item {
+                        AnimatedVisibility(visible = showInlineTimeline) {
+                            MultiTrackTimelineCard(
+                                durationMs = currentProject.durationMs.coerceAtLeast(playbackState.durationMs),
+                                currentPositionMs = playbackState.currentPositionMs,
+                                videoFps = currentProject.fps,
+                                segments = segments,
+                                hasCleanBgm = playbackState.hasCleanBgm,
+                                mixState = trackMixState,
+                                waveforms = timelineWaveforms,
+                                onSeekTo = viewModel::seekTo,
+                                onToggleMute = viewModel::toggleTrackMute,
+                                onToggleSolo = viewModel::toggleTrackSolo,
+                                onVolumeChange = viewModel::updateTrackVolume,
+                                onResetMix = viewModel::resetTimelineMix,
+                                onCueClick = { cue -> viewModel.seekTo(cue.startMs) },
+                                onUpdateSegmentTiming = viewModel::updateSegmentTiming,
+                                onUpdateSegmentPitch = viewModel::updateSegmentPitchScale,
+                                onUpdateSegmentSpeed = viewModel::updateSegmentSpeakingRate,
+                                onOpenCurveEditor = onOpenPlayerLab
+                            )
+                        }
                     }
                     items(segments, key = { it.id }) { segment ->
                         DialogueCueCard(

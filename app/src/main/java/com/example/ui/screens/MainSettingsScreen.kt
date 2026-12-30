@@ -89,8 +89,10 @@ import com.example.data.models.OfflineModelSpec
 import com.example.data.models.OfflineModelStage
 import com.example.domain.model.DubEngineMode
 import com.example.domain.model.DubLanguage
+import com.example.ui.components.ActiveDownloadsBanner
 import com.example.ui.components.AdvancedModulationPanel
 import com.example.ui.components.MlKitTranslatePackCard
+import com.example.ui.components.OfflineModelDownloadCard
 import com.example.ui.components.OfflinePipelineOverviewCard
 import com.example.ui.components.PitchCurveSelectorCard
 import com.example.ui.components.SpeechSpeedAndPitchCard
@@ -137,6 +139,12 @@ fun MainSettingsScreen(
     var customUrl by rememberSaveable { mutableStateOf("") }
 
     val installedOnnxCount = modelsState.states.values.count { it is ModelDownloadState.Installed }
+    val installedWhisperCount = modelsState.catalog.count { spec ->
+        spec.stage == OfflineModelStage.STT_BRAIN && modelsState.states[spec.id] is ModelDownloadState.Installed
+    }
+    val allModelSpecs = remember(modelsState.catalog, modelsState.customModels) {
+        modelsState.catalog + modelsState.customModels
+    }
 
     val localModelPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -251,9 +259,18 @@ fun MainSettingsScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             item {
+                                ActiveDownloadsBanner(
+                                    allSpecs = allModelSpecs,
+                                    states = modelsState.states,
+                                    onPauseAll = viewModel::pauseAllModelDownloads
+                                )
+                            }
+
+                            item {
                                 OfflinePipelineOverviewCard(
                                     installedTranslateCount = downloadedTranslateLangs.size,
-                                    installedOnnxCount = installedOnnxCount
+                                    installedOnnxCount = installedOnnxCount,
+                                    installedWhisperCount = installedWhisperCount
                                 )
                             }
 
@@ -403,7 +420,7 @@ fun MainSettingsScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "LIVE offline engines today: Audio Extraction (MediaCodec), Translation (ML Kit packs above), and Voice Rebuild (VoxDub Minor Engine + Piper ONNX voices). Whisper & NLLB encoders are pre-stageable by size (Basic -> Advanced) for companion native STT/NMT runtimes or PC GPU.",
+                                        text = "ALL 3 offline stages are LIVE on-device: Whisper ONNX (Audio -> Text STT), ML Kit Translate packs (Text -> Target), and VoxDub Minor Engine / Piper ONNX voices (Text -> Audio). NLLB-200 stays available as a companion archive for PC/GPU.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(12.dp)
@@ -796,262 +813,6 @@ private fun BuiltInMinorEngineCard(
                         .height(48.dp)
                 ) {
                     Text("Set Minor Engine Active")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OfflineModelDownloadCard(
-    spec: OfflineModelSpec,
-    state: ModelDownloadState,
-    isActive: Boolean,
-    onDownload: () -> Unit,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onCancel: () -> Unit,
-    onActivate: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (isActive) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer
-            }
-        ),
-        border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(14.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = spec.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${spec.stage.badge} • ${spec.tierLabel} • ${spec.languageLabel}" +
-                            if (spec.approxSizeMb > 0f) " • ~${String.format(java.util.Locale.US, "%.1f MB", spec.approxSizeMb)}" else "",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
-                Surface(
-                    color = when {
-                        isActive -> MaterialTheme.colorScheme.primary
-                        state is ModelDownloadState.Installed && spec.runtimeStatus == "LIVE" -> MaterialTheme.colorScheme.primaryContainer
-                        state is ModelDownloadState.Paused -> MaterialTheme.colorScheme.tertiaryContainer
-                        spec.runtimeStatus != "LIVE" -> MaterialTheme.colorScheme.surfaceContainerHighest
-                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(
-                        text = when {
-                            isActive -> "ACTIVE"
-                            state is ModelDownloadState.Paused -> "PAUSED"
-                            spec.runtimeStatus != "LIVE" -> "STORAGE"
-                            else -> spec.tierLabel.uppercase(java.util.Locale.US)
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when {
-                            isActive -> MaterialTheme.colorScheme.onPrimary
-                            state is ModelDownloadState.Installed && spec.runtimeStatus == "LIVE" -> MaterialTheme.colorScheme.onPrimaryContainer
-                            state is ModelDownloadState.Paused -> MaterialTheme.colorScheme.onTertiaryContainer
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            if (spec.description.isNotBlank()) {
-                Text(
-                    text = spec.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            when (state) {
-                is ModelDownloadState.Downloading -> {
-                    LinearProgressIndicator(
-                        progress = { if (state.totalBytes > 0L) (state.progressPercent / 100f).coerceIn(0f, 1f) else 0.5f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "${state.progressPercent}% • ${OfflineModelManager.formatBytes(state.bytesDownloaded)}" +
-                            (if (state.totalBytes > 0L) " / ${OfflineModelManager.formatBytes(state.totalBytes)}" else "") +
-                            " • ${state.speedLabel}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        FilledTonalButton(
-                            onClick = onPause,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("pause_model_${spec.id}")
-                        ) {
-                            Icon(StudioIcons.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Pause")
-                        }
-                        OutlinedButton(
-                            onClick = onCancel,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("cancel_model_${spec.id}")
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Cancel")
-                        }
-                    }
-                }
-
-                is ModelDownloadState.Paused -> {
-                    LinearProgressIndicator(
-                        progress = { if (state.totalBytes > 0L) (state.progressPercent / 100f).coerceIn(0f, 1f) else 0f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "Paused at ${state.progressPercent}% • ${OfflineModelManager.formatBytes(state.bytesDownloaded)} saved",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Button(
-                            onClick = onResume,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("resume_model_${spec.id}")
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Continue")
-                        }
-                        OutlinedButton(
-                            onClick = onCancel,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("cancel_model_${spec.id}")
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Cancel")
-                        }
-                    }
-                }
-
-                is ModelDownloadState.Installed -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val canActivateAsTts = spec.stage == OfflineModelStage.TTS_VOICE || spec.kind == OfflineModelKind.CUSTOM_ENGINE
-                        FilledTonalButton(
-                            onClick = onActivate,
-                            enabled = canActivateAsTts && !isActive,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("activate_model_${spec.id}")
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                when {
-                                    !canActivateAsTts -> "Saved (${OfflineModelManager.formatBytes(state.sizeBytes)})"
-                                    isActive -> "Active (${OfflineModelManager.formatBytes(state.sizeBytes)})"
-                                    else -> "Activate (${OfflineModelManager.formatBytes(state.sizeBytes)})"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.testTag("delete_model_${spec.id}")
-                        ) {
-                            Icon(
-                                imageVector = StudioIcons.DeleteOutline,
-                                contentDescription = "Delete downloaded model",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-
-                is ModelDownloadState.Failed -> {
-                    Text(
-                        text = state.errorMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Button(
-                        onClick = onDownload,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("retry_model_${spec.id}")
-                    ) {
-                        Icon(StudioIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retry Download")
-                    }
-                }
-
-                else -> {
-                    Button(
-                        onClick = onDownload,
-                        enabled = spec.primaryUrl.isNotBlank(),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("download_model_${spec.id}")
-                    ) {
-                        Icon(StudioIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Download One-Time")
-                    }
                 }
             }
         }

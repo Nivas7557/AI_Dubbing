@@ -135,6 +135,43 @@ class VideoMetadataInspector(private val context: Context) {
         GeminiAudioFirstPayload(ByteArray(0), "audio/wav", emptyList(), 0)
     }
 
+    // Extracted 16 kHz mono PCM samples paired with RMS/VAD speech burst windows.
+    data class AudioSamplesAndWindows(
+        val pcmSamples: ShortArray,
+        val sampleRate: Int,
+        val speechWindows: List<AcousticSpeechWindow>
+    )
+
+    // Extracts 16 kHz mono PCM and detects active speech burst windows for offline Whisper STT.
+    suspend fun extractAudioSamplesAndWindows(
+        uri: Uri,
+        expectedDurationMs: Long = 0L
+    ): AudioSamplesAndWindows = withContext(Dispatchers.IO) {
+        val clipDurationMs = if (expectedDurationMs > 0L) expectedDurationMs else readDurationMs(uri)
+        val decodeCapMs = if (clipDurationMs > 0L) minOf(clipDurationMs + 500L, 330_000L) else 330_000L
+        val rawPcm = decodeAudioSamples(uri, maxDurationMs = decodeCapMs, targetRate = 16_000)
+        val pcmSamples = if (clipDurationMs > 0L && rawPcm.isNotEmpty()) {
+            normalizeDecodedDuration(rawPcm, sampleRate = 16_000, expectedDurationMs = clipDurationMs)
+        } else {
+            rawPcm
+        }
+        val effectiveDurationMs = if (clipDurationMs > 0L) {
+            clipDurationMs
+        } else {
+            (pcmSamples.size.toLong() * 1000L) / 16_000L
+        }
+        val windows = if (pcmSamples.isNotEmpty()) {
+            detectAcousticSpeechWindows(
+                samples = pcmSamples,
+                sampleRate = 16_000,
+                maxDurationMs = effectiveDurationMs
+            )
+        } else {
+            emptyList()
+        }
+        AudioSamplesAndWindows(pcmSamples = pcmSamples, sampleRate = 16_000, speechWindows = windows)
+    }
+
     // Legacy compatibility helper wrapping audio-first extraction as ByteArray/mime Pair.
     suspend fun prepareMediaPayloadForGemini(uri: Uri): Pair<ByteArray, String> {
         val payload = prepareAudioFirstPayloadForGemini(uri)
@@ -371,6 +408,53 @@ class VideoMetadataInspector(private val context: Context) {
             primaryBars = primary,
             referenceBars = origBars,
             hasDubAudio = dubBars.isNotEmpty()
+        )
+    }
+
+    // Normalized full-track waveform peaks used by the interactive multitrack timeline.
+    data class TimelineWaveforms(
+        val originalBars: List<Float> = emptyList(),
+        val bgmBars: List<Float> = emptyList(),
+        val dubBars: List<Float> = emptyList()
+    )
+
+    // Extracts full-duration normalized peak envelopes for Original, isolated BGM, and Dubbed audio.
+    suspend fun extractTimelineWaveforms(
+        originalVideoUriString: String,
+        bgmWavPath: String?,
+        dubbedAudioPath: String?,
+        colabVideoPath: String?,
+        durationMs: Long,
+        bucketCount: Int = 180
+    ): TimelineWaveforms = withContext(Dispatchers.IO) {
+        val safeEnd = durationMs.coerceAtLeast(1000L)
+        val origUri = File(originalVideoUriString).let { f ->
+            if (f.exists()) Uri.fromFile(f) else Uri.parse(originalVideoUriString)
+        }
+        val origBars = runCatching {
+            decodeVideoAudioWindowBars(origUri, 0L, safeEnd, bucketCount)
+        }.getOrDefault(emptyList())
+
+        val bgmBars = if (!bgmWavPath.isNullOrBlank() && File(bgmWavPath).exists()) {
+            readWavWaveformBars(File(bgmWavPath), 0L, safeEnd, bucketCount)
+        } else {
+            emptyList()
+        }
+
+        val dubBars = when {
+            !dubbedAudioPath.isNullOrBlank() && File(dubbedAudioPath).exists() ->
+                readWavWaveformBars(File(dubbedAudioPath), 0L, safeEnd, bucketCount)
+            !colabVideoPath.isNullOrBlank() && File(colabVideoPath).exists() ->
+                runCatching {
+                    decodeVideoAudioWindowBars(Uri.fromFile(File(colabVideoPath)), 0L, safeEnd, bucketCount)
+                }.getOrDefault(emptyList())
+            else -> emptyList()
+        }
+
+        TimelineWaveforms(
+            originalBars = origBars,
+            bgmBars = bgmBars,
+            dubBars = dubBars
         )
     }
 

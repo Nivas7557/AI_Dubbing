@@ -1,9 +1,15 @@
 // File: MultiTrackTimeline.kt
-// Purpose: Interactive Jetpack Compose multi-track studio timeline for managing Original Audio,
-// Clean BGM Stem, and per-speaker dubbed voice tracks with real-time Mute, Solo, Volume & scrubbing.
+// Purpose: Interactive Jetpack Compose multi-track studio timeline combining real audio wave tracks,
+// draggable/trimmable dialogue clips, an interactive pitch modulation envelope lane, playhead scrubbing,
+// Snap toggle, zoom controls (Fit/2x/4x/8x), Mute/Solo/Volume controls, and clip inspector drawer.
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -19,7 +25,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,32 +53,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.audio.VideoMetadataInspector
 import com.example.data.local.DialogueSegmentEntity
-import com.example.domain.model.EmotionTag
 import com.example.domain.model.formatTimestampMs
 import com.example.media.TrackMixState
 import com.example.ui.theme.StudioIcons
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sin
-
-private val HEADER_WIDTH: Dp = 132.dp
-private val LANE_HEIGHT: Dp = 74.dp
-private val RULER_HEIGHT: Dp = 32.dp
+import kotlin.math.roundToLong
 
 private data class TimelineSpeakerTrack(
     val speakerId: String,
@@ -82,8 +78,8 @@ private data class TimelineSpeakerTrack(
 )
 
 /**
- * Displays a scrollable, zoomable DAW-style multi-track timeline showing Original Audio,
- * Clean BGM Stem, and one lane per dubbed speaker with live Mute / Solo / Volume controls.
+ * Interactive DAW-style multi-track timeline showing Original Audio waveform, Clean BGM Stem
+ * waveform, per-speaker draggable/trimmable dialogue clips, and a draggable Pitch Curve lane.
  */
 @Composable
 fun MultiTrackTimelineCard(
@@ -99,14 +95,29 @@ fun MultiTrackTimelineCard(
     onVolumeChange: (String, Float) -> Unit,
     onResetMix: () -> Unit,
     onCueClick: (DialogueSegmentEntity) -> Unit,
+    waveforms: VideoMetadataInspector.TimelineWaveforms = VideoMetadataInspector.TimelineWaveforms(),
+    onUpdateSegmentTiming: ((Long, Long, Long) -> Unit)? = null,
+    onUpdateSegmentPitch: ((Long, Float) -> Unit)? = null,
+    onUpdateSegmentSpeed: ((Long, Float) -> Unit)? = null,
+    onOpenCurveEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val safeDurationMs = durationMs.coerceAtLeast(
         segments.maxOfOrNull { it.endMs }?.coerceAtLeast(2000L) ?: 5000L
     )
     var zoomFactor by remember { mutableFloatStateOf(1f) }
+    var snapEnabled by remember { mutableStateOf(true) }
     var expandedTrackKey by remember { mutableStateOf<String?>(null) }
+    var selectedSegmentId by remember { mutableStateOf<Long?>(null) }
+    var liveGestureLabel by remember { mutableStateOf<String?>(null) }
     val horizontalScroll = rememberScrollState()
+
+    val frameMs = (1000f / videoFps.coerceIn(15f, 120f)).roundToLong().coerceAtLeast(16L)
+    val snapStepMs = when {
+        !snapEnabled -> 0L
+        zoomFactor >= 4f -> frameMs
+        else -> 100L
+    }
 
     val speakerTracks = remember(segments) {
         segments.groupBy { it.speakerId.ifBlank { "Speaker 1" } }
@@ -120,6 +131,10 @@ fun MultiTrackTimelineCard(
             }
     }
 
+    val selectedCue = remember(segments, selectedSegmentId) {
+        segments.firstOrNull { it.id == selectedSegmentId }
+    }
+
     val hasMixChanges = mixState.mutedTracks.isNotEmpty() ||
         mixState.soloTracks.isNotEmpty() ||
         mixState.trackVolumes.isNotEmpty()
@@ -127,14 +142,13 @@ fun MultiTrackTimelineCard(
     val palette = listOf(
         MaterialTheme.colorScheme.primary,
         MaterialTheme.colorScheme.secondary,
-        MaterialTheme.colorScheme.tertiary,
-        MaterialTheme.colorScheme.primaryContainer
+        MaterialTheme.colorScheme.tertiary
     )
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(18.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("multi_track_timeline_card")
@@ -143,7 +157,7 @@ fun MultiTrackTimelineCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(14.dp)
         ) {
-            // Top header bar: Title + Timecode + Reset
+            // Top header bar: Title + Timecode / Live gesture readout + Reset
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -164,11 +178,12 @@ fun MultiTrackTimelineCard(
                         Text(
                             text = "Multi-Track Timeline",
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${formatTimestampMs(currentPositionMs)} / ${formatTimestampMs(safeDurationMs)} • ${videoFps.roundToInt()} FPS • ${speakerTracks.size} voice track(s)",
+                            text = "${formatTimestampMs(currentPositionMs)} / ${formatTimestampMs(safeDurationMs)} • ${videoFps.roundToInt()} FPS • ${segments.size} cue(s)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -176,7 +191,20 @@ fun MultiTrackTimelineCard(
                         )
                     }
                 }
-                if (hasMixChanges) {
+                if (liveGestureLabel != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = liveGestureLabel.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                } else if (hasMixChanges) {
                     FilledTonalButton(
                         onClick = onResetMix,
                         contentPadding = PaddingValues(horizontal = 12.dp),
@@ -190,18 +218,15 @@ fun MultiTrackTimelineCard(
                 }
             }
 
-            // Zoom selector chips
+            // Zoom + Snap toolbar
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
             ) {
-                Text(
-                    text = "Zoom",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                listOf(1f to "Fit", 2f to "2×", 4f to "4×").forEach { (zoomVal, label) ->
+                listOf(1f to "Fit", 2f to "2×", 4f to "4×", 8f to "8×").forEach { (zoomVal, label) ->
                     val selected = abs(zoomFactor - zoomVal) < 0.05f
                     Surface(
                         color = if (selected) {
@@ -229,17 +254,43 @@ fun MultiTrackTimelineCard(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = "Tap track for vol",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
+                Surface(
+                    color = if (snapEnabled) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (snapEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { snapEnabled = !snapEnabled }
+                        .testTag("timeline_snap_toggle")
+                ) {
+                    Text(
+                        text = if (snapEnabled) {
+                            if (zoomFactor >= 4f) "Snap Frame" else "Snap 0.1s"
+                        } else {
+                            "Snap Off"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (snapEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (snapEnabled) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                    )
+                }
             }
 
             // Main Pinned-Header + Scrollable-Lanes Matrix
@@ -250,7 +301,7 @@ fun MultiTrackTimelineCard(
                     .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             ) {
-                val laneViewportWidth = (maxWidth - HEADER_WIDTH).coerceAtLeast(160.dp)
+                val laneViewportWidth = (maxWidth - TIMELINE_HEADER_WIDTH).coerceAtLeast(160.dp)
                 val contentWidth = laneViewportWidth * zoomFactor
                 val density = LocalDensity.current
                 val contentWidthPx = with(density) { contentWidth.toPx() }.coerceAtLeast(1f)
@@ -260,14 +311,14 @@ fun MultiTrackTimelineCard(
                     // Left pinned track headers column
                     Column(
                         modifier = Modifier
-                            .width(HEADER_WIDTH)
+                            .width(TIMELINE_HEADER_WIDTH)
                             .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
                         Box(
                             contentAlignment = Alignment.CenterStart,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(RULER_HEIGHT)
+                                .height(TIMELINE_RULER_HEIGHT)
                                 .padding(horizontal = 8.dp)
                         ) {
                             Text(
@@ -281,7 +332,7 @@ fun MultiTrackTimelineCard(
 
                         TrackHeaderCell(
                             title = "Original",
-                            subtitle = "Source audio",
+                            subtitle = if (waveforms.originalBars.isNotEmpty()) "Wave ready" else "Source audio",
                             accent = MaterialTheme.colorScheme.outline,
                             trackKey = TrackMixState.ORIGINAL_TRACK_KEY,
                             mixState = mixState,
@@ -325,6 +376,17 @@ fun MultiTrackTimelineCard(
                                 onToggleSolo = { onToggleSolo(spkTrack.speakerId) }
                             )
                         }
+
+                        if (segments.isNotEmpty()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            TrackHeaderCell(
+                                title = "Pitch Mod",
+                                subtitle = "Drag nodes ↕",
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                trackKey = null,
+                                laneHeight = TIMELINE_PITCH_LANE_HEIGHT
+                            )
+                        }
                     }
 
                     // Right horizontally scrollable timeline lanes + playhead overlay
@@ -341,7 +403,7 @@ fun MultiTrackTimelineCard(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(RULER_HEIGHT)
+                                    .height(TIMELINE_RULER_HEIGHT)
                                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                     .pointerInput(safeDurationMs, contentWidthPx) {
                                         detectTapGestures { offset ->
@@ -358,36 +420,42 @@ fun MultiTrackTimelineCard(
                                     }
                                     .testTag("timeline_ruler_scrubber")
                             ) {
+                                val totalSec = (safeDurationMs / 1000f).coerceAtLeast(1f)
+                                val majorStepSec = when {
+                                    totalSec / zoomFactor > 60f -> 15
+                                    totalSec / zoomFactor > 25f -> 5
+                                    totalSec / zoomFactor > 10f -> 2
+                                    else -> 1
+                                }
                                 Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val totalSec = (safeDurationMs / 1000f).coerceAtLeast(1f)
-                                    val majorStepSec = when {
-                                        totalSec / zoomFactor > 60f -> 15
-                                        totalSec / zoomFactor > 25f -> 5
-                                        totalSec / zoomFactor > 10f -> 2
-                                        else -> 1
-                                    }
+                                    val minorSteps = if (zoomFactor >= 4f) 4 else 2
                                     var sec = 0
                                     while (sec <= totalSec.toInt() + 1) {
                                         val x = ((sec * 1000f) / safeDurationMs) * size.width
                                         if (x <= size.width) {
                                             val isMajor = sec % majorStepSec == 0
                                             drawLine(
-                                                color = rulerTickColor.copy(alpha = if (isMajor) 0.7f else 0.25f),
-                                                start = Offset(x, if (isMajor) size.height * 0.3f else size.height * 0.6f),
+                                                color = rulerTickColor.copy(alpha = if (isMajor) 0.78f else 0.30f),
+                                                start = Offset(x, if (isMajor) size.height * 0.28f else size.height * 0.58f),
                                                 end = Offset(x, size.height),
                                                 strokeWidth = if (isMajor) 2f else 1f
                                             )
+                                            if (zoomFactor >= 2f && sec < totalSec.toInt() + 1) {
+                                                for (sub in 1 until minorSteps) {
+                                                    val sx = (((sec + sub / minorSteps.toFloat()) * 1000f) / safeDurationMs) * size.width
+                                                    if (sx <= size.width) {
+                                                        drawLine(
+                                                            color = rulerTickColor.copy(alpha = 0.20f),
+                                                            start = Offset(sx, size.height * 0.72f),
+                                                            end = Offset(sx, size.height),
+                                                            strokeWidth = 1f
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                         sec++
                                     }
-                                }
-                                // Time labels across major ticks
-                                val totalSec = (safeDurationMs / 1000f).coerceAtLeast(1f)
-                                val labelStepSec = when {
-                                    totalSec / zoomFactor > 60f -> 15
-                                    totalSec / zoomFactor > 25f -> 5
-                                    totalSec / zoomFactor > 10f -> 2
-                                    else -> 1
                                 }
                                 var sec = 0
                                 while (sec <= totalSec.toInt()) {
@@ -398,113 +466,121 @@ fun MultiTrackTimelineCard(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.offset(x = xDp + 3.dp, y = 2.dp)
                                     )
-                                    sec += labelStepSec
+                                    sec += majorStepSec
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                            // Lane 1: Original Audio stem bar
+                            // Lane 1: Original Audio real waveform
                             StemWaveformLane(
-                                label = "Original Video Audio",
+                                label = "Original Audio",
                                 active = mixState.effectiveGain(TrackMixState.ORIGINAL_TRACK_KEY) > 0.01f,
+                                waveformBars = waveforms.originalBars,
+                                playheadFraction = playheadFraction,
                                 barColor = MaterialTheme.colorScheme.outline,
-                                seed = 1,
                                 onTapFraction = { f -> onSeekTo((f * safeDurationMs).toLong()) }
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                            // Lane 2: Isolated Clean BGM stem bar
+                            // Lane 2: Isolated Clean BGM waveform
                             StemWaveformLane(
-                                label = if (hasCleanBgm) "Isolated Piano / BGM Stem" else "BGM Stem (auto-isolates)",
+                                label = if (hasCleanBgm) "Isolated BGM Stem" else "BGM Stem (auto-isolates)",
                                 active = hasCleanBgm && mixState.effectiveGain(TrackMixState.BGM_TRACK_KEY) > 0.01f,
+                                waveformBars = waveforms.bgmBars,
+                                playheadFraction = playheadFraction,
                                 barColor = MaterialTheme.colorScheme.secondary,
-                                seed = 5,
                                 onTapFraction = { f -> onSeekTo((f * safeDurationMs).toLong()) }
                             )
 
-                            // Lanes 3+: Per-speaker dubbed cue blocks
+                            // Lanes 3+: Draggable/trimmable speaker dialogue clip lanes
                             speakerTracks.forEach { spkTrack ->
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                 val laneColor = palette[spkTrack.colorSlot % palette.size]
                                 val laneMuted = mixState.effectiveGain(spkTrack.speakerId) <= 0.01f
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(LANE_HEIGHT)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                                        .pointerInput(safeDurationMs, contentWidthPx) {
-                                            detectTapGestures { offset ->
-                                                val frac = (offset.x / contentWidthPx).coerceIn(0f, 1f)
-                                                onSeekTo((frac * safeDurationMs).toLong())
-                                            }
-                                        }
-                                ) {
-                                    spkTrack.cues.forEach { cue ->
-                                        val startFrac = (cue.startMs.toFloat() / safeDurationMs).coerceIn(0f, 1f)
-                                        val endFrac = (cue.endMs.toFloat() / safeDurationMs).coerceIn(startFrac + 0.02f, 1f)
-                                        val xOffset = contentWidth * startFrac
-                                        val clipWidth = (contentWidth * (endFrac - startFrac)).coerceAtLeast(36.dp)
-                                        val isNow = currentPositionMs in cue.startMs..cue.endMs
-                                        val emo = EmotionTag.fromRaw(cue.emotion)
-
-                                        Surface(
-                                            color = laneColor.copy(alpha = if (laneMuted) 0.16f else if (isNow) 0.38f else 0.24f),
-                                            border = BorderStroke(
-                                                width = if (isNow) 1.5.dp else 1.dp,
-                                                color = if (isNow) laneColor else laneColor.copy(alpha = if (laneMuted) 0.35f else 0.72f)
-                                            ),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier
-                                                .offset(x = xOffset, y = 4.dp)
-                                                .width(clipWidth)
-                                                .height(LANE_HEIGHT - 8.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { onCueClick(cue) }
-                                                .testTag("timeline_cue_${cue.orderIndex}")
-                                        ) {
-                                            Column(
-                                                verticalArrangement = Arrangement.Center,
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(horizontal = 6.dp)
-                                            ) {
-                                                Text(
-                                                    text = cue.dubbedText.ifBlank { cue.originalText }.ifBlank { "Cue ${cue.orderIndex + 1}" },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = emo.label,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = laneColor,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
+                                DraggableSpeakerLane(
+                                    cues = spkTrack.cues,
+                                    safeDurationMs = safeDurationMs,
+                                    currentPositionMs = currentPositionMs,
+                                    selectedSegmentId = selectedSegmentId,
+                                    dubWaveformBars = waveforms.dubBars,
+                                    contentWidth = contentWidth,
+                                    contentWidthPx = contentWidthPx,
+                                    snapStepMs = snapStepMs,
+                                    laneColor = laneColor,
+                                    laneMuted = laneMuted,
+                                    onSeekTo = onSeekTo,
+                                    onSelectCue = { cue ->
+                                        selectedSegmentId = cue.id
+                                        onCueClick(cue)
+                                    },
+                                    onLivePreview = { label -> liveGestureLabel = label },
+                                    onCommitTiming = { id, ns, ne ->
+                                        onUpdateSegmentTiming?.invoke(id, ns, ne)
                                     }
-                                }
+                                )
+                            }
+
+                            // Bottom Lane: Interactive Pitch Modulation Envelope Curve
+                            if (segments.isNotEmpty()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                PitchEnvelopeLane(
+                                    cues = segments,
+                                    safeDurationMs = safeDurationMs,
+                                    selectedSegmentId = selectedSegmentId,
+                                    contentWidth = contentWidth,
+                                    contentWidthPx = contentWidthPx,
+                                    curveColor = MaterialTheme.colorScheme.tertiary,
+                                    onSelectCue = { cue ->
+                                        selectedSegmentId = cue.id
+                                        onSeekTo(cue.startMs)
+                                    },
+                                    onLivePitchPreview = { label -> liveGestureLabel = label },
+                                    onCommitPitch = { id, pitch ->
+                                        onUpdateSegmentPitch?.invoke(id, pitch)
+                                    }
+                                )
                             }
                         }
 
-                        // Vertical playhead line overlay spanning ruler + all lanes
-                        val playheadOffsetDp = contentWidth * playheadFraction
+                        // Playhead vertical line + triangle cap spanning all lanes
+                        val totalLaneHeight = TIMELINE_RULER_HEIGHT +
+                            (TIMELINE_LANE_HEIGHT * (2 + speakerTracks.size)) +
+                            (if (segments.isNotEmpty()) TIMELINE_PITCH_LANE_HEIGHT else 0.dp) +
+                            (speakerTracks.size + 3).dp
+                        val playheadOffsetDp = (contentWidth * playheadFraction) - 6.dp
                         Box(
                             modifier = Modifier
                                 .offset(x = playheadOffsetDp)
-                                .width(2.dp)
-                                .height(RULER_HEIGHT + (LANE_HEIGHT * (2 + speakerTracks.size)) + (speakerTracks.size + 2).dp)
-                                .background(playheadColor)
-                        )
+                                .width(12.dp)
+                                .height(totalLaneHeight)
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val cx = size.width / 2f
+                                val cap = Path().apply {
+                                    moveTo(0f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(cx, 12f)
+                                    close()
+                                }
+                                drawPath(path = cap, color = playheadColor)
+                                drawLine(
+                                    color = playheadColor,
+                                    start = Offset(cx, 10f),
+                                    end = Offset(cx, size.height),
+                                    strokeWidth = 3f
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             // Expandable Volume slider drawer for whichever track header was tapped
-            AnimatedVisibility(visible = expandedTrackKey != null) {
+            AnimatedVisibility(
+                visible = expandedTrackKey != null,
+                enter = fadeIn(spring()) + expandVertically(spring()),
+                exit = fadeOut(spring()) + shrinkVertically(spring())
+            ) {
                 val key = expandedTrackKey ?: return@AnimatedVisibility
                 val displayName = when (key) {
                     TrackMixState.ORIGINAL_TRACK_KEY -> "Original Audio"
@@ -514,7 +590,7 @@ fun MultiTrackTimelineCard(
                 val vol = mixState.trackVolumes[key] ?: 1.0f
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -530,6 +606,7 @@ fun MultiTrackTimelineCard(
                             Text(
                                 text = "${(vol * 100).roundToInt()}%",
                                 style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -543,186 +620,37 @@ fun MultiTrackTimelineCard(
                 }
             }
 
+            // Precision Selected-Clip Timing, Pitch & Speed Inspector
+            AnimatedVisibility(
+                visible = selectedCue != null,
+                enter = fadeIn(spring()) + expandVertically(spring()),
+                exit = fadeOut(spring()) + shrinkVertically(spring())
+            ) {
+                val cue = selectedCue ?: return@AnimatedVisibility
+                SelectedClipInspector(
+                    cue = cue,
+                    safeDurationMs = safeDurationMs,
+                    onNudgeTiming = { ns, ne -> onUpdateSegmentTiming?.invoke(cue.id, ns, ne) },
+                    onPitchChange = { p -> onUpdateSegmentPitch?.invoke(cue.id, p) },
+                    onSpeedChange = { s -> onUpdateSegmentSpeed?.invoke(cue.id, s) },
+                    onOpenCurveEditor = onOpenCurveEditor,
+                    onClose = { selectedSegmentId = null }
+                )
+            }
+
             if (speakerTracks.isEmpty()) {
                 Text(
-                    text = "Analyze or auto-detect cues first to populate dubbed voice tracks on the timeline.",
+                    text = "Analyze or auto-detect cues first to unlock draggable dialogue clips & pitch modulation on the timeline.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrackHeaderCell(
-    title: String,
-    subtitle: String,
-    accent: Color,
-    trackKey: String,
-    mixState: TrackMixState,
-    isExpanded: Boolean,
-    onSelectExpand: () -> Unit,
-    onToggleMute: () -> Unit,
-    onToggleSolo: () -> Unit
-) {
-    val isMuted = trackKey in mixState.mutedTracks
-    val isSolo = trackKey in mixState.soloTracks
-    val safeTag = trackKey.replace(Regex("[^a-zA-Z0-9_]"), "_").lowercase(Locale.US)
-
-    Column(
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(LANE_HEIGHT)
-            .background(
-                if (isExpanded) MaterialTheme.colorScheme.surfaceContainerHigh
-                else Color.Transparent
-            )
-            .clickable(onClick = onSelectExpand)
-            .padding(start = 6.dp, end = 2.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(accent)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 7.dp)
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start
-        ) {
-            MiniMixToggle(
-                label = "M",
-                active = isMuted,
-                activeBg = MaterialTheme.colorScheme.errorContainer,
-                activeFg = MaterialTheme.colorScheme.onErrorContainer,
-                description = "Mute $title",
-                testTag = "track_mute_$safeTag",
-                onClick = onToggleMute
-            )
-            MiniMixToggle(
-                label = "S",
-                active = isSolo,
-                activeBg = MaterialTheme.colorScheme.primaryContainer,
-                activeFg = MaterialTheme.colorScheme.onPrimaryContainer,
-                description = "Solo $title",
-                testTag = "track_solo_$safeTag",
-                onClick = onToggleSolo
-            )
-        }
-    }
-}
-
-@Composable
-private fun MiniMixToggle(
-    label: String,
-    active: Boolean,
-    activeBg: Color,
-    activeFg: Color,
-    description: String,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = if (active) activeBg else MaterialTheme.colorScheme.surfaceContainerHighest,
-        shape = RoundedCornerShape(6.dp),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(width = 24.dp, height = 22.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = description }
-            .testTag(testTag)
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (active) activeFg else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun StemWaveformLane(
-    label: String,
-    active: Boolean,
-    barColor: Color,
-    seed: Int,
-    onTapFraction: (Float) -> Unit
-) {
-    Box(
-        contentAlignment = Alignment.CenterStart,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(LANE_HEIGHT)
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onTapFraction(frac)
-                }
-            }
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 10.dp)
-        ) {
-            val barCount = (size.width / 10f).toInt().coerceIn(24, 160)
-            val step = size.width / barCount
-            val barW = (step * 0.55f).coerceAtLeast(2f)
-            val midY = size.height / 2f
-            for (i in 0 until barCount) {
-                val wave = abs(sin((i + seed * 3) * 0.43f) * 0.65f + sin((i + seed) * 0.17f) * 0.35f)
-                val barH = (size.height * wave.coerceIn(0.16f, 0.96f))
-                drawRoundRect(
-                    color = barColor.copy(alpha = if (active) 0.42f else 0.14f),
-                    topLeft = Offset(i * step, midY - barH / 2f),
-                    size = Size(barW, barH),
-                    cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+            } else if (selectedCue == null) {
+                Text(
+                    text = "Tip: Drag clips left/right to align timing, tap a clip to trim edges, or drag Pitch Mod nodes up/down.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f),
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier.padding(start = 8.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (active) 0.88f else 0.45f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
         }
     }
 }
