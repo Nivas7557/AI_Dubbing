@@ -74,7 +74,10 @@ fun ActiveDownloadsBanner(
 ) {
     val activeEntries = allSpecs.mapNotNull { spec ->
         val st = states[spec.id]
-        if (st is ModelDownloadState.Downloading || st is ModelDownloadState.Paused) spec to st else null
+        val isActiveDownloading = st is ModelDownloadState.Downloading &&
+            st.progressPercent < 100 &&
+            !st.phaseLabel.startsWith("Verifying", ignoreCase = true)
+        if (isActiveDownloading || st is ModelDownloadState.Paused) spec to st else null
     }
     AnimatedVisibility(
         visible = activeEntries.isNotEmpty(),
@@ -721,33 +724,66 @@ private fun DownloadingPanel(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            FilledTonalButton(
-                onClick = onPause,
+        val isFinalizing = state.progressPercent >= 100 ||
+            state.phaseLabel.startsWith("Verifying", ignoreCase = true) ||
+            state.phaseLabel.startsWith("Saving", ignoreCase = true)
+
+        if (isFinalizing) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .height(48.dp)
-                    .testTag("pause_model_$specId")
             ) {
-                Icon(StudioIcons.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Pause")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Saving & verifying offline model...",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = onCancel,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("cancel_model_$specId")
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Cancel")
+                FilledTonalButton(
+                    onClick = onPause,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("pause_model_$specId")
+                ) {
+                    Icon(StudioIcons.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Pause")
+                }
+                OutlinedButton(
+                    onClick = onCancel,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("cancel_model_$specId")
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Cancel")
+                }
             }
         }
     }

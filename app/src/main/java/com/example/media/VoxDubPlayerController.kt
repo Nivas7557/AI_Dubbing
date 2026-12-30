@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -58,7 +59,10 @@ data class PlayerPlaybackState(
     val durationMs: Long = 0L,
     val activeTrack: ActiveAudioTrack = ActiveAudioTrack.AI_DUBBED,
     val hasDubTrack: Boolean = false,
-    val hasCleanBgm: Boolean = false
+    val hasCleanBgm: Boolean = false,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val videoAspectRatio: Float = 0f
 )
 
 /**
@@ -115,6 +119,20 @@ class VoxDubPlayerController(
                 val dur = videoPlayer.duration.coerceAtLeast(0L)
                 if (dur > 0L) {
                     _playbackState.value = _playbackState.value.copy(durationMs = dur)
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
+                        videoSize.height.toFloat()
+                    if (ratio.isFinite() && ratio > 0f) {
+                        _playbackState.value = _playbackState.value.copy(
+                            videoWidth = videoSize.width,
+                            videoHeight = videoSize.height,
+                            videoAspectRatio = ratio
+                        )
+                    }
                 }
             }
         })

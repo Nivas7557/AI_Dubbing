@@ -73,6 +73,7 @@ import com.example.ui.components.AudioFxRackCard
 import com.example.ui.components.BatchStudioMasterCard
 import com.example.ui.components.DialogueCueCard
 import com.example.ui.components.FrozenVideoPreviewDeck
+import com.example.ui.components.FullscreenVideoPreviewDialog
 import com.example.ui.components.MultiTrackTimelineCard
 import com.example.ui.components.NeuralEngineTuningCard
 import com.example.ui.components.OpenSourceOfflineModelsCard
@@ -122,6 +123,7 @@ fun PlayerLabScreen(
 
     val currentProject = project ?: return
     var activeTab by rememberSaveable { mutableStateOf(StudioTab.CUES) }
+    var isPreviewFullscreen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(studioNotice) {
         val message = studioNotice ?: return@LaunchedEffect
@@ -287,6 +289,9 @@ fun PlayerLabScreen(
                     FrozenVideoPreviewDeck(
                         videoPlayer = viewModel.videoPlayer,
                         playbackState = playbackState,
+                        fallbackVideoWidth = currentProject.width,
+                        fallbackVideoHeight = currentProject.height,
+                        isFullscreenOpen = isPreviewFullscreen,
                         activeSubtitleText = activeSubtitleText,
                         isColabRemuxed = currentProject.colabResultVideoPath != null,
                         isIsolatingBgm = isIsolatingBgm,
@@ -301,7 +306,8 @@ fun PlayerLabScreen(
                                 dubbedAudioPath = currentProject.dubbedAudioPath,
                                 forceRebuild = true
                             )
-                        }
+                        },
+                        onMaximize = { isPreviewFullscreen = true }
                     )
 
                     // Slim inline status banners (only shown when active)
@@ -654,6 +660,23 @@ fun PlayerLabScreen(
                 }
             }
         }
+    }
+
+    if (isPreviewFullscreen) {
+        FullscreenVideoPreviewDialog(
+            title = currentProject.title,
+            videoPlayer = viewModel.videoPlayer,
+            playbackState = playbackState,
+            fallbackVideoWidth = currentProject.width,
+            fallbackVideoHeight = currentProject.height,
+            activeSubtitleText = activeSubtitleText,
+            isColabRemuxed = currentProject.colabResultVideoPath != null,
+            onTogglePlayPause = viewModel::togglePlayPause,
+            onSkipBy = viewModel::skipBy,
+            onSeekTo = viewModel::seekTo,
+            onSelectTrack = viewModel::setActiveTrack,
+            onDismiss = { isPreviewFullscreen = false }
+        )
     }
 }
 

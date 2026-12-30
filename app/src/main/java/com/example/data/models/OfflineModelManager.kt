@@ -370,13 +370,17 @@ class OfflineModelManager(private val context: Context) {
                 val tasks = buildBundleTasks(spec)
                 val dir = modelDir(spec.id)
 
-                if (existing?.isActive == true && current is ModelDownloadState.Downloading) {
+                val requiredTasks = tasks.filter { it.required }
+                val allRequiredComplete = requiredTasks.isNotEmpty() && requiredTasks.all { isTaskComplete(it) }
+
+                val isInFlightDownloading = existing?.isActive == true &&
+                    current is ModelDownloadState.Downloading &&
+                    !(allRequiredComplete && current.progressPercent >= 100)
+
+                if (isInFlightDownloading) {
                     stateMap[spec.id] = current
                     return@forEach
                 }
-
-                val requiredTasks = tasks.filter { it.required }
-                val allRequiredComplete = requiredTasks.isNotEmpty() && requiredTasks.all { isTaskComplete(it) }
 
                 if (allRequiredComplete) {
                     val dirBytes = directorySizeExcludingTemp(dir)
@@ -650,8 +654,21 @@ class OfflineModelManager(private val context: Context) {
             }
 
             cleanupTempFiles(dir)
+            val primaryFile = File(dir, spec.fileName)
+            val installedBytes = directorySizeExcludingTemp(dir)
+            // Detach active job marker BEFORE emitting Installed/refreshing so UI switches immediately.
+            activeCalls.remove(spec.id)
+            currentCoroutineContext()[Job]?.let { job -> activeJobs.remove(spec.id, job) } ?: activeJobs.remove(spec.id)
+            setModelState(
+                spec.id,
+                ModelDownloadState.Installed(
+                    filePath = primaryFile.absolutePath,
+                    sizeBytes = installedBytes,
+                    installedAtMs = primaryFile.lastModified()
+                )
+            )
             refreshInventory()
-            Result.success(File(dir, spec.fileName))
+            Result.success(primaryFile)
         } catch (e: CancellationException) {
             if (pausedIds.remove(spec.id)) {
                 emitPausedState(spec, tasks)
@@ -676,6 +693,7 @@ class OfflineModelManager(private val context: Context) {
             Result.failure(e)
         } finally {
             activeCalls.remove(spec.id)
+            currentCoroutineContext()[Job]?.let { job -> activeJobs.remove(spec.id, job) }
         }
     }
 
