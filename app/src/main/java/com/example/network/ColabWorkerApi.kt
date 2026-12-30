@@ -141,6 +141,7 @@ class ColabWorkerClient(private val context: Context) {
         audioFxRack: AudioFxRackSettings = AudioFxRackSettings(),
         referenceSampleWav: File? = null,
         adrGuideFiles: Map<Long, String> = emptyMap(),
+        cloneEngine: String = "qwen3_telugu_seedvc",
         onProgress: (stage: String, percent: Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val api = buildApi(baseUrl)
@@ -243,7 +244,7 @@ class ColabWorkerClient(private val context: Context) {
             preserveBgm = preserveBgm.toString().toRequestBody(textPlain),
             segmentsJson = segmentsPayload.toRequestBody("application/json".toMediaType()),
             neuralTuningJson = tuningPayload.toRequestBody("application/json".toMediaType()),
-            cloneEngine = "indicf5_seedvc".toRequestBody(textPlain),
+            cloneEngine = cloneEngine.ifBlank { "qwen3_telugu_seedvc" }.toRequestBody(textPlain),
             audioFxJson = audioFxPayload.toRequestBody("application/json".toMediaType()),
             referenceWav = refPart,
             driverFiles = driverParts

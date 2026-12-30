@@ -272,19 +272,33 @@ class OnDeviceDubSynthesizer(
                 val windowEnd = (slot?.availableEndSample ?: totalSamples).coerceIn(minEnd, totalSamples)
                 val slotBudget = (windowEnd - placementStart).coerceIn(minOf(600, roomToEnd), roomToEnd)
 
-                // Apply natural speaking rate gently via WSOLA only when needed to fit without rushing.
-                val requestedSpeed = (job.segment.speakingRate * modulationProfile.speedMultiplier).coerceIn(0.85f, 1.32f)
-                val desiredLenFromSpeed = (pitched.size / requestedSpeed).toInt().coerceAtLeast(600)
+                // Smart timing & pause matching (isochrony):
+                // 1) Compact dead internal silence gaps before touching speech speed.
+                // 2) Cap automatic speed-up gently at 1.16x so vocal emotion stays natural (never robotic 1.30x).
+                // 3) Never auto slo-mo short cues (e.g. 7s inside 10s) — leave a clean natural pause instead.
+                val requestedSpeed = (job.segment.speakingRate * modulationProfile.speedMultiplier).coerceIn(0.95f, 1.24f)
+                val baseAudio = if (pitched.size > (slotBudget * 1.04).toInt() && roomToEnd > 600) {
+                    compactInternalSilences(pitched, targetLen = slotBudget)
+                } else {
+                    pitched
+                }
+                val desiredLenFromSpeed = (baseAudio.size / requestedSpeed).toInt().coerceAtLeast(600)
                 val fitted = when {
-                    desiredLenFromSpeed > (slotBudget * 1.10).toInt() && roomToEnd > 600 -> {
-                        val floorLen = (pitched.size / 1.30).toInt().coerceAtLeast(600)
+                    desiredLenFromSpeed > (slotBudget * 1.05).toInt() && roomToEnd > 600 -> {
+                        val safeMaxSpeed = maxOf(1.16f, requestedSpeed.coerceAtMost(1.20f))
+                        val floorLen = (baseAudio.size / safeMaxSpeed).toInt().coerceAtLeast(600)
                         val targetLen = maxOf(slotBudget, floorLen).coerceIn(minOf(600, roomToEnd), roomToEnd)
-                        wsolaTimeScale(pitched, targetLen)
+                        wsolaTimeScale(baseAudio, targetLen)
                     }
-                    abs(requestedSpeed - 1f) > 0.06f && roomToEnd > 600 -> {
-                        wsolaTimeScale(pitched, desiredLenFromSpeed.coerceIn(minOf(600, roomToEnd), roomToEnd))
+                    requestedSpeed > 1.05f && abs(requestedSpeed - 1f) > 0.05f && roomToEnd > 600 -> {
+                        wsolaTimeScale(baseAudio, desiredLenFromSpeed.coerceIn(minOf(600, roomToEnd), roomToEnd))
                     }
-                    else -> pitched
+                    requestedSpeed < 0.96f && abs(requestedSpeed - 1f) > 0.05f && roomToEnd > 600 -> {
+                        // Allow intentional user slow-down slider only down to 0.95x so voice never drags.
+                        val cappedSlowLen = (baseAudio.size / 0.95f).toInt().coerceAtMost(slotBudget)
+                        wsolaTimeScale(baseAudio, cappedSlowLen.coerceIn(minOf(600, roomToEnd), roomToEnd))
+                    }
+                    else -> baseAudio
                 }
 
                 val polished = polishVocalTone(
@@ -608,6 +622,44 @@ class OnDeviceDubSynthesizer(
         val safeStart = (start - pad).coerceAtLeast(0)
         val safeEnd = (end + pad).coerceAtMost(samples.lastIndex)
         return if (safeStart >= safeEnd) samples else samples.copyOfRange(safeStart, safeEnd + 1)
+    }
+
+    // Shrinks long dead internal pauses (> ~110ms) down to natural ~75ms breaths before any speed stretch.
+    private fun compactInternalSilences(
+        samples: FloatArray,
+        targetLen: Int,
+        threshold: Float = 0.008f,
+        maxKeepGapMs: Int = 75
+    ): FloatArray {
+        if (samples.size <= targetLen || samples.size < OUTPUT_SAMPLE_RATE / 4) return samples
+        val frameSize = (OUTPUT_SAMPLE_RATE * 0.015f).toInt().coerceAtLeast(160) // 15ms frames
+        val maxKeepSamples = (OUTPUT_SAMPLE_RATE * maxKeepGapMs / 1000).coerceAtLeast(frameSize)
+        val out = FloatArray(samples.size)
+        var outPos = 0
+        var silentRun = 0
+        var i = 0
+        while (i < samples.size) {
+            val end = minOf(i + frameSize, samples.size)
+            var peak = 0f
+            for (k in i until end) {
+                val a = abs(samples[k])
+                if (a > peak) peak = a
+            }
+            val len = end - i
+            if (peak < threshold) {
+                silentRun += len
+                if (silentRun <= maxKeepSamples) {
+                    System.arraycopy(samples, i, out, outPos, len)
+                    outPos += len
+                }
+            } else {
+                silentRun = 0
+                System.arraycopy(samples, i, out, outPos, len)
+                outPos += len
+            }
+            i = end
+        }
+        return if (outPos in 600 until samples.size) out.copyOf(outPos) else samples
     }
 
     private fun wsolaTimeScale(input: FloatArray, targetLength: Int): FloatArray {

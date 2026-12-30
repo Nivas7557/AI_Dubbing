@@ -48,13 +48,13 @@ enum class ConsoleWorkflow(
     FREE_OFFLINE(
         title = "Offline",
         badge = "0 QUOTA",
-        subtitle = "On-device ONNX / Minor TTS • Zero cloud needed",
+        subtitle = "ML Kit Translate + Piper ONNX / Minor TTS • First priority",
         tag = "workflow_free_offline"
     ),
     FREE_GPU(
         title = "Free GPU",
         badge = "LIP-SYNC",
-        subtitle = "Colab T4 / Kaggle T4x2 • IndicF5 + Seed-VC + MuseTalk v1.5",
+        subtitle = "Colab T4 / Kaggle T4x2 • Qwen3-TTS Telugu / IndicF5 + MuseTalk v1.5",
         tag = "workflow_free_gpu"
     ),
     CLOUD_GEMINI(

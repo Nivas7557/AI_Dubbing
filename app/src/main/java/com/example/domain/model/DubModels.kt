@@ -5,18 +5,50 @@ package com.example.domain.model
 
 import java.util.Locale
 
-// Available dubbing pipelines: Option 1 (phone instant) vs Option 2 (remote GPU 1:1 cloning).
+// Available dubbing pipelines: Option 1 (offline-first phone studio) vs Option 2 (free Colab/Kaggle GPU 1:1 cloning).
 enum class DubEngineMode(val displayName: String, val subtitle: String, val optionBadge: String) {
     ON_DEVICE_GEMINI(
-        displayName = "Option 1 • Phone Instant (Gemini + ADR)",
-        subtitle = "Batched Gemini Neural TTS (5–10× less quota) + Mic ADR guide + offline backup",
+        displayName = "Option 1 • Offline-First Phone Studio",
+        subtitle = "ML Kit Translate + Piper ONNX / Minor TTS offline first • optional Gemini AI & Mic ADR",
         optionBadge = "OPTION 1"
     ),
     COLAB_GPU_PRO(
-        displayName = "Option 2 • Cinema 1:1 Clone (GPU)",
-        subtitle = "Actor sample extractor + Mic ADR / Gemini driver → IndicF5 & Seed-VC (No robotic Edge-TTS)",
+        displayName = "Option 2 • Free GPU 1:1 Clone (Colab / Kaggle)",
+        subtitle = "Demucs vocal split → Qwen3-TTS Telugu / IndicF5 / Seed-VC + MuseTalk v1.5 lip-sync",
         optionBadge = "OPTION 2"
     )
+}
+
+// User-selectable cross-lingual voice clone engine executed on the free Colab / Kaggle GPU worker.
+enum class CloneEnginePreference(
+    val id: String,
+    val displayName: String,
+    val badge: String,
+    val subtitle: String
+) {
+    QWEN3_TTS_TELUGU(
+        id = "qwen3_telugu_seedvc",
+        displayName = "Qwen3-TTS 1.7B Telugu",
+        badge = "BEST TE",
+        subtitle = "viswamaicoe/Qwen3-TTS-12Hz-1.7B-Telugu (x-vector + te2dev) • IndicF5/Seed-VC fallback"
+    ),
+    INDIC_F5(
+        id = "indicf5_seedvc",
+        displayName = "AI4Bharat IndicF5",
+        badge = "INDIC",
+        subtitle = "Zero-shot Indic cloning with Whisper reference • Edge-TTS + Seed-VC fallback"
+    ),
+    SEED_VC_ONLY(
+        id = "seedvc_only",
+        displayName = "Edge-TTS + Seed-VC",
+        badge = "FAST",
+        subtitle = "Language-independent actor timbre clone over clean native Edge-TTS speech"
+    );
+
+    companion object {
+        fun fromId(id: String): CloneEnginePreference =
+            entries.firstOrNull { it.id.equals(id.trim(), ignoreCase = true) } ?: QWEN3_TTS_TELUGU
+    }
 }
 
 // Gender filter tabs used inside the voice persona dropdown picker.

@@ -22,8 +22,11 @@ object ColabScriptProvider {
 # 100% Free GPU Friendly: Google Colab T4 (15GB) & Kaggle T4x2
 # Pipeline: Demucs (Dry Vocals + Clean BGM) -> Auto Speaker Ref Sample
 #   Priority 1: User Mic ADR / Acting Guide WAV -> Plachtaa/seed-vc (1:1 emotion + timbre!)
-#   Priority 2: AI4Bharat/IndicF5 (Native Telugu/Indic zero-shot clone + Whisper ref text)
-#   Priority 3: Edge-TTS -> Seed-VC (fallback)
+#   Priority 2: User-Selected Engine:
+#       - qwen3_telugu_seedvc -> viswamaicoe/Qwen3-TTS-12Hz-1.7B-Telugu (x_vector_only_mode + te2dev)
+#       - indicf5_seedvc      -> AI4Bharat/IndicF5 (zero-shot Indic + Whisper ref)
+#       - seedvc_only         -> Edge-TTS + Plachtaa/seed-vc timbre clone
+#   Timing Matching: Internal pause compaction first -> gentle max 1.14x stretch (NO slo-mo on short cues!)
 #   Visual Lip-Sync (when enabled): Active face-shot check -> MuseTalk v1.5 (--use_float16)
 # ============================================================
 import os, re, subprocess, time, sys
@@ -53,16 +56,24 @@ if req_in.exists():
     req_safe.write_text("\n".join(safe_lines) + "\n", encoding="utf-8")
     sh(f"pip install -q -r {req_safe}", check=False)
 
-# 3) Install AI4Bharat IndicF5 without overriding CUDA PyTorch
+# 3) Install AI4Bharat IndicF5 & Qwen3-TTS without overriding CUDA PyTorch
 sh("pip install -q --no-deps git+https://github.com/AI4Bharat/IndicF5.git", check=False)
 sh("pip install -q --no-deps vocos f5-tts cached-path", check=False)
+try:
+    pin_cmd = "import torch; print('torch==' + torch.__version__.split('+')[0])"
+    torch_pin = subprocess.check_output([sys.executable, "-c", pin_cmd], text=True).strip()
+    pin_file = Path("/content/voxdub_torch_pin.txt")
+    pin_file.write_text(torch_pin + "\n", encoding="utf-8")
+    sh(f"pip install -q -c {pin_file} qwen-tts", check=False)
+except Exception as e:
+    print("qwen-tts install skipped:", e)
 
 # 4) Install cloudflared tunnel binary
 if not Path("/usr/local/bin/cloudflared").exists():
     sh("wget -q -O /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64")
     sh("chmod +x /usr/local/bin/cloudflared")
 
-# 5) Write Cinema 1:1 IndicF5 + Seed-VC + MuseTalk v1.5 Worker (server.py)
+# 5) Write Cinema 1:1 Qwen3-TTS Telugu + IndicF5 + Seed-VC + MuseTalk v1.5 Worker (server.py)
 SERVER_CODE = r'''
 import os, re, json, uuid, subprocess, threading, shutil, asyncio, gc, urllib.request
 from typing import List, Optional
@@ -143,14 +154,97 @@ def build_speaker_refs(dry_vocals_path, segments, job_dir, uploaded_ref_wav: Opt
 
 _WHISPER_MODEL = None
 _INDIC_F5_MODEL = None
+_QWEN_TTS_MODEL = None
+_TE2DEV_FN = None
 
 def release_audio_gpu():
-    global _WHISPER_MODEL, _INDIC_F5_MODEL
+    global _WHISPER_MODEL, _INDIC_F5_MODEL, _QWEN_TTS_MODEL
     _WHISPER_MODEL = None
     _INDIC_F5_MODEL = None
+    _QWEN_TTS_MODEL = None
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+
+def _fallback_te2dev(text: str) -> str:
+    # Safe inline Telugu (U+0C00..0C7F) -> Devanagari (U+0900..097F) mapping with long_eo=False.
+    out = []
+    for ch in (text or ""):
+        cp = ord(ch)
+        if cp == 0x0C0E:
+            out.append("\u090F")  # ఎ -> ए
+        elif cp == 0x0C46:
+            out.append("\u0947")  # ె -> े
+        elif cp == 0x0C12:
+            out.append("\u0913")  # ఒ -> ओ
+        elif cp == 0x0C4A:
+            out.append("\u094B")  # ొ -> ो
+        elif cp == 0x0C31:
+            out.append("\u0930")  # ఱ -> र
+        elif 0x0C01 <= cp <= 0x0C6F:
+            out.append(chr(cp - 0x0300))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+def to_te2dev(text: str) -> str:
+    global _TE2DEV_FN
+    if _TE2DEV_FN is None:
+        try:
+            import importlib.util
+            from huggingface_hub import hf_hub_download
+            te_py = hf_hub_download("viswamaicoe/Qwen3-TTS-12Hz-1.7B-Telugu", "te_script.py")
+            spec = importlib.util.spec_from_file_location("te_script", te_py)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _TE2DEV_FN = lambda s: mod.te2dev(s, long_eo=False)
+        except Exception as e:
+            print("te_script.py download skipped (using inline te2dev fallback):", e)
+            _TE2DEV_FN = _fallback_te2dev
+    try:
+        return _TE2DEV_FN(text)
+    except Exception:
+        return _fallback_te2dev(text)
+
+def try_qwen3_telugu(text: str, ref_wav: Path, out_wav: Path):
+    global _QWEN_TTS_MODEL
+    try:
+        if _QWEN_TTS_MODEL is None:
+            from qwen_tts import Qwen3TTSModel
+            use_cuda = torch.cuda.is_available()
+            dtype = torch.bfloat16 if (use_cuda and torch.cuda.is_bf16_supported()) else (torch.float16 if use_cuda else torch.float32)
+            _QWEN_TTS_MODEL = Qwen3TTSModel.from_pretrained(
+                "viswamaicoe/Qwen3-TTS-12Hz-1.7B-Telugu",
+                device_map="cuda:0" if use_cuda else "cpu",
+                dtype=dtype,
+            )
+        ref_audio, ref_sr = sf.read(str(ref_wav), dtype="float32")
+        if ref_audio.ndim > 1:
+            ref_audio = ref_audio.mean(axis=1)
+        dev_text = to_te2dev(text)
+        # CRITICAL for English -> Telugu cross-lingual cloning: x_vector_only_mode=True drops ref_text so English accent does NOT bleed!
+        prompt = _QWEN_TTS_MODEL.create_voice_clone_prompt(
+            ref_audio=(ref_audio, int(ref_sr)),
+            x_vector_only_mode=True,
+        )
+        gen_fn = getattr(_QWEN_TTS_MODEL, "generate_voice_clone", None) or getattr(_QWEN_TTS_MODEL, "voiced_clone_generate", None)
+        if gen_fn is None:
+            return False, "qwen_tts missing generate_voice_clone API."
+        try:
+            wavs, out_sr = gen_fn(text=dev_text, language="Auto", voice_clone_prompt=prompt)
+        except TypeError:
+            wavs, out_sr = gen_fn(text=dev_text, voice_clone_prompt=prompt)
+        if wavs is None or len(wavs) == 0:
+            return False, "Qwen3-TTS returned empty audio."
+        wav_np = np.asarray(wavs[0], dtype=np.float32)
+        if wav_np.ndim > 1:
+            wav_np = wav_np.mean(axis=0)
+        sf.write(str(out_wav), wav_np, int(out_sr or 24000))
+        return True, ""
+    except Exception as e:
+        msg = f"{type(e).__name__}: {e}"
+        print("Qwen3-TTS Telugu unavailable, falling back:", msg)
+        return False, msg
 
 def transcribe_ref(ref_wav: Path) -> str:
     global _WHISPER_MODEL
@@ -256,6 +350,30 @@ def apply_edge_fade(samples: np.ndarray, sr: int, fade_ms: float = 16.0) -> np.n
     out[:fade_len] *= ramp
     out[-fade_len:] *= ramp[::-1]
     return out
+
+def compact_internal_silences(samples: np.ndarray, sr: int, target_samples: int, max_keep_ms: float = 80.0) -> np.ndarray:
+    if len(samples) <= target_samples or len(samples) < int(0.3 * sr):
+        return samples
+    try:
+        import librosa
+        intervals = librosa.effects.split(samples, top_db=32)
+        if len(intervals) <= 1:
+            return samples
+        max_gap = int((max_keep_ms / 1000.0) * sr)
+        pieces = []
+        prev_end = intervals[0][0]
+        for s_i, e_i in intervals:
+            if s_i > prev_end:
+                gap_len = min(s_i - prev_end, max_gap)
+                if gap_len > 0:
+                    pieces.append(samples[prev_end:prev_end + gap_len])
+            pieces.append(samples[s_i:e_i])
+            prev_end = e_i
+        compacted = np.concatenate(pieces).astype(np.float32)
+        return compacted if len(compacted) > int(0.2 * sr) else samples
+    except Exception as e:
+        print("Pause compaction skipped:", e)
+        return samples
 
 async def gen_edge_fallback(text, voice, out_mp3):
     import edge_tts
@@ -442,7 +560,7 @@ def run_musetalk_lipsync(job_id: str, video_path: Path, dub_vocals_wav: Path, mi
         print("MuseTalk lip-sync skipped (graceful fallback):", e)
         return False
 
-def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm, segments, tuning, audio_fx, ref_wav_upload, driver_map):
+def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm, segments, tuning, audio_fx, ref_wav_upload, driver_map, clone_engine="qwen3_telugu_seedvc"):
     job_dir = WORK / job_id
     job_dir.mkdir(exist_ok=True)
     try:
@@ -455,9 +573,10 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
         dry_vocals = stem_dir / "vocals.wav"
         bgm_stem = stem_dir / "no_vocals.wav"
 
-        JOBS[job_id].update(stage="Extracting speaker voice prints & Whisper refs...", progress_percent=30)
+        JOBS[job_id].update(stage="Extracting speaker voice prints...", progress_percent=30)
         speaker_refs = build_speaker_refs(dry_vocals, segments, job_dir, ref_wav_upload)
-        ref_texts = {k: transcribe_ref(v) for k, v in speaker_refs.items()}
+        need_whisper_ref = (clone_engine != "seedvc_only") and (target_lang in INDIC_F5_LANGS)
+        ref_texts = {k: transcribe_ref(v) for k, v in speaker_refs.items()} if need_whisper_ref else {}
 
         audio_info = sf.info(str(orig_wav))
         sr = 24000
@@ -468,9 +587,15 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
         warnings = []
 
         import librosa, pyrubberband as pyrb
+        engine_label = {
+            "qwen3_telugu_seedvc": "Qwen3-TTS 1.7B Telugu",
+            "indicf5_seedvc": "AI4Bharat IndicF5",
+            "seedvc_only": "Edge-TTS + Seed-VC",
+        }.get(clone_engine, clone_engine)
+
         for idx, seg in enumerate(segments):
             JOBS[job_id].update(
-                stage=f"1:1 Cloning cue {idx + 1}/{len(segments)} (ADR/IndicF5 + Seed-VC)...",
+                stage=f"1:1 Cloning cue {idx + 1}/{len(segments)} ({engine_label})...",
                 progress_percent=36 + int((idx / max(len(segments), 1)) * 40)
             )
             spk = seg.get("speaker_id", "Speaker 1")
@@ -488,7 +613,21 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
                     warnings.append(f"Cue {idx + 1} ADR Seed-VC skipped: {vc_err}")
                     print(warnings[-1])
                     cloned_wav = adr_driver
-            elif target_lang in INDIC_F5_LANGS:
+            elif clone_engine == "qwen3_telugu_seedvc" and target_lang == "te":
+                qw_out = job_dir / f"qwen3_te_{idx}.wav"
+                ok_qw, err_qw = try_qwen3_telugu(seg["dubbed_text"], ref_file, qw_out)
+                if ok_qw:
+                    cloned_wav = qw_out
+                else:
+                    if idx == 0 and err_qw:
+                        warnings.append(f"Qwen3-TTS skipped ({err_qw[:120]})")
+                    f5_out = job_dir / f"indicf5_{idx}.wav"
+                    ok_f5, err_f5 = try_indic_f5(seg["dubbed_text"], ref_file, ref_texts.get(ref_key, ""), f5_out)
+                    if ok_f5:
+                        cloned_wav = f5_out
+                    elif idx == 0 and err_f5:
+                        warnings.append(f"IndicF5 skipped ({err_f5[:120]})")
+            elif clone_engine == "indicf5_seedvc" and target_lang in INDIC_F5_LANGS:
                 f5_out = job_dir / f"indicf5_{idx}.wav"
                 ok_f5, err_f5 = try_indic_f5(seg["dubbed_text"], ref_file, ref_texts.get(ref_key, ""), f5_out)
                 if ok_f5:
@@ -512,18 +651,26 @@ def run_pipeline(job_id, video_path, target_lang, enable_lip_sync, preserve_bgm,
             seg_data, _ = librosa.load(str(cloned_wav), sr=sr, mono=True)
             seg_data = apply_word_envelope_and_timber(seg_data, sr, seg, tuning)
 
+            # Smart Timing & Pause Matching (isochrony):
+            # 1) Long Telugu cue (e.g. 13s inside 10s): shrink internal silences first, then gentle micro-stretch <= 1.14x (preserves emotion!).
+            # 2) Short Telugu cue (e.g. 7s inside 10s): NEVER slow-motion stretch! Keep 1.0x natural voice + clean silence pad so MuseTalk rests lips.
             win_samples = max(int(((seg["end_ms"] - seg["start_ms"]) / 1000.0) * sr), 1024)
-            if len(seg_data) > win_samples * 1.06:
-                stretch_rate = min(len(seg_data) / win_samples, 1.28)
-                seg_data = pyrb.time_stretch(seg_data, sr, stretch_rate)[:win_samples]
-            elif len(seg_data) < win_samples * 0.62 and len(seg_data) > int(0.4 * sr):
-                stretch_rate = max(len(seg_data) / (win_samples * 0.86), 0.86)
-                seg_data = pyrb.time_stretch(seg_data, sr, stretch_rate)[:win_samples]
+            if len(seg_data) > win_samples * 1.04:
+                seg_data = compact_internal_silences(seg_data, sr, win_samples, max_keep_ms=80.0)
+                if len(seg_data) > win_samples * 1.03:
+                    stretch_rate = min(len(seg_data) / win_samples, 1.14)
+                    seg_data = pyrb.time_stretch(seg_data, sr, stretch_rate)
 
             seg_data = apply_edge_fade(seg_data, sr, fade_ms=16.0)
             start_idx = int((seg["start_ms"] / 1000.0) * sr)
+            if idx + 1 < len(segments):
+                next_start = int((segments[idx + 1]["start_ms"] / 1000.0) * sr) - int(0.03 * sr)
+                max_len = max(int(0.2 * sr), next_start - start_idx)
+                if len(seg_data) > max_len:
+                    seg_data = apply_edge_fade(seg_data[:max_len], sr, fade_ms=22.0)
             end_idx = min(start_idx + len(seg_data), len(master_dub))
-            master_dub[start_idx:end_idx] += seg_data[:end_idx - start_idx]
+            if end_idx > start_idx:
+                master_dub[start_idx:end_idx] += seg_data[:end_idx - start_idx]
 
         dub_wav = job_dir / "dub_vocals.wav"
         sf.write(str(dub_wav), np.tanh(master_dub * 0.92), sr)
@@ -581,7 +728,7 @@ def health():
     return {
         "status": "ok",
         "gpu": gpu,
-        "models": ["Demucs", "IndicF5 Native Telugu", "Seed-VC ADR Clone", "MuseTalk v1.5 Lip-Sync"]
+        "models": ["Demucs", "Qwen3-TTS 1.7B Telugu", "IndicF5 Native Telugu", "Seed-VC ADR Clone", "MuseTalk v1.5 Lip-Sync"]
     }
 
 @app.post("/api/dub")
@@ -592,7 +739,7 @@ async def submit_dub(
     preserve_bgm: bool = Form(True),
     segments_json: str = Form("[]"),
     neural_tuning_json: str = Form("{}"),
-    clone_engine: str = Form("indicf5_seedvc"),
+    clone_engine: str = Form("qwen3_telugu_seedvc"),
     audio_fx_json: str = Form("{}"),
     reference_wav: Optional[UploadFile] = File(None),
     driver_files: Optional[List[UploadFile]] = File(None)
@@ -618,10 +765,10 @@ async def submit_dub(
     segments = json.loads(segments_json)
     tuning = json.loads(neural_tuning_json or "{}")
     audio_fx = json.loads(audio_fx_json or "{}")
-    JOBS[job_id] = {"job_id": job_id, "status": "running", "stage": "Queued on GPU (IndicF5 + Seed-VC + MuseTalk)...", "progress_percent": 10}
+    JOBS[job_id] = {"job_id": job_id, "status": "running", "stage": f"Queued on GPU ({clone_engine} + MuseTalk)...", "progress_percent": 10}
     threading.Thread(
         target=run_pipeline,
-        args=(job_id, in_video, target_language, enable_lip_sync, preserve_bgm, segments, tuning, audio_fx, ref_path, driver_map),
+        args=(job_id, in_video, target_language, enable_lip_sync, preserve_bgm, segments, tuning, audio_fx, ref_path, driver_map, clone_engine),
         daemon=True
     ).start()
     return {"job_id": job_id}

@@ -337,6 +337,23 @@ fun DubConsoleScreen(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(if (segments.isEmpty()) "Auto-Detect Cues Offline" else "Re-Scan Audio Cues", maxLines = 1)
                                     }
+                                    if (segments.isNotEmpty()) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                viewModel.translateCuesOffline(
+                                                    sourceLangCode = currentProject.sourceLanguage,
+                                                    targetLanguage = targetLanguage
+                                                )
+                                            },
+                                            enabled = !isBusy,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("translate_offline_button")
+                                        ) {
+                                            Icon(StudioIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Translate Offline (${targetLanguage.displayName})", maxLines = 1)
+                                        }
+                                    }
                                     OutlinedButton(
                                         onClick = onOpenSettings,
                                         shape = RoundedCornerShape(12.dp),
@@ -344,7 +361,7 @@ fun DubConsoleScreen(
                                     ) {
                                         Icon(StudioIcons.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Manage Offline ONNX Models")
+                                        Text("Offline AI Brains & Translate Packs")
                                     }
                                 }
 

@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.colab.ColabScriptProvider
+import com.example.domain.model.CloneEnginePreference
 import com.example.domain.model.DubEngineMode
 import com.example.ui.components.ColabStatusCard
 import com.example.ui.components.OpenSourceOfflineModelsCard
@@ -339,6 +340,8 @@ fun ColabBridgeScreen(
                         ColabBridgeTab.MODELS -> ModelsAndOptionsTabContent(
                             preserveOriginalBgm = settings.preserveOriginalBgm,
                             enableVisualLipSync = settings.enableVisualLipSyncOnColab,
+                            selectedCloneEngine = settings.gpuCloneEngine,
+                            onSelectCloneEngine = viewModel::updateGpuCloneEngine,
                             onUpdateOptions = viewModel::updateColabOptions,
                             onOpenColab = { launchColab(DEFAULT_COLAB_NEW_URL) }
                         )
@@ -945,6 +948,8 @@ private fun ScriptTabContent(
 private fun ModelsAndOptionsTabContent(
     preserveOriginalBgm: Boolean,
     enableVisualLipSync: Boolean,
+    selectedCloneEngine: String,
+    onSelectCloneEngine: (String) -> Unit,
     onUpdateOptions: (Boolean, Boolean) -> Unit,
     onOpenColab: () -> Unit
 ) {
@@ -953,6 +958,105 @@ private fun ModelsAndOptionsTabContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text(
+                        text = "Voice Clone Engine (Free Colab / Kaggle GPU)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Offline phone mode runs ML Kit Translate + Piper/Minor TTS today. For English→Telugu 1.7B voice cloning & lip-sync, pick your GPU engine:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CloneEnginePreference.entries.forEach { pref ->
+                        val isSelected = selectedCloneEngine.equals(pref.id, ignoreCase = true)
+                        Surface(
+                            onClick = { onSelectCloneEngine(pref.id) },
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("clone_engine_${pref.name.lowercase()}")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = pref.displayName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        },
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = pref.badge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = pref.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.86f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

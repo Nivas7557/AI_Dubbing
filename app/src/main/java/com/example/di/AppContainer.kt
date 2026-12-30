@@ -7,6 +7,7 @@ import android.content.Context
 import com.example.ai.GeminiDubbingService
 import com.example.audio.BgmVocalSuppressor
 import com.example.audio.MicGuideRecorder
+import com.example.audio.OfflineTranslatorService
 import com.example.audio.OnDeviceDubSynthesizer
 import com.example.audio.OnnxPiperEngine
 import com.example.audio.VideoMetadataInspector
@@ -46,4 +47,6 @@ class AppContainer(context: Context) {
     val colabWorkerClient by lazy { ColabWorkerClient(appContext) }
     // One-time offline model downloader & custom AI engine registry.
     val offlineModelManager by lazy { OfflineModelManager(appContext) }
+    // Free zero-quota on-device offline translator powered by Google ML Kit Translate.
+    val offlineTranslatorService by lazy { OfflineTranslatorService() }
 }

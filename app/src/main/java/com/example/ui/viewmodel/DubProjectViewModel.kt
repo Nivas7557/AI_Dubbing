@@ -957,6 +957,63 @@ class DubProjectViewModel(
         }
     }
 
+    // Translates existing script cue lines on-device using ML Kit Translate (0 Gemini quota / 0 App Check).
+    fun translateCuesOffline(sourceLangCode: String, targetLanguage: DubLanguage) {
+        viewModelScope.launch {
+            val current = container.projectRepository.getProject(projectId) ?: return@launch
+            val currentSegments = container.projectRepository.getSegments(projectId)
+            if (currentSegments.isEmpty()) {
+                _studioNotice.value = "Detect audio cues or add script lines first before translating offline."
+                return@launch
+            }
+            val hasRealText = currentSegments.any { seg ->
+                val raw = seg.originalText.trim()
+                raw.isNotBlank() &&
+                    !raw.startsWith("Speech burst #", ignoreCase = true) &&
+                    !raw.startsWith("Full clip cue", ignoreCase = true)
+            }
+            if (!hasRealText) {
+                _studioNotice.value = "Tap Edit on a cue to enter spoken words (or run Gemini / Whisper STT), then translate offline!"
+                return@launch
+            }
+            _pipelineState.value = PipelineUiState.Working(
+                "Translating ${currentSegments.size} cues offline to ${targetLanguage.displayName} (ML Kit)...",
+                25
+            )
+            val result = container.offlineTranslatorService.translateSegmentsOffline(
+                segments = currentSegments,
+                sourceCodeOrName = sourceLangCode,
+                targetCodeOrName = targetLanguage.isoCode,
+                onProgress = { done, total ->
+                    val pct = 25 + ((done.toFloat() / total.coerceAtLeast(1)) * 70).toInt()
+                    _pipelineState.value = PipelineUiState.Working(
+                        "Translated $done/$total cues offline (ML Kit)...",
+                        pct
+                    )
+                }
+            )
+            result.fold(
+                onSuccess = { translated ->
+                    container.projectRepository.replaceSegments(projectId, translated)
+                    container.projectRepository.updateProject(
+                        current.copy(
+                            targetLanguageCode = targetLanguage.isoCode,
+                            status = ProjectStatus.SCRIPT_READY.name,
+                            errorMessage = null
+                        )
+                    )
+                    _pipelineState.value = PipelineUiState.Idle
+                    _studioNotice.value = "Translated ${translated.size} cues offline to ${targetLanguage.displayName}!"
+                },
+                onFailure = { err ->
+                    _pipelineState.value = PipelineUiState.Error(
+                        err.localizedMessage ?: "Offline ML Kit translation failed. Download the language pack in Settings -> AI Brains."
+                    )
+                }
+            )
+        }
+    }
+
     fun synthesizeDubTrack(
         mode: DubEngineMode,
         useOfflineFallback: Boolean = false,
@@ -1021,6 +1078,7 @@ class DubProjectViewModel(
                         audioFxRack = _audioFxRack.value,
                         referenceSampleWav = refFile,
                         adrGuideFiles = adrMap,
+                        cloneEngine = studioSettings.gpuCloneEngine,
                         onProgress = { stage, pct ->
                             _pipelineState.value = PipelineUiState.Working(stage, pct)
                         }

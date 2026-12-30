@@ -62,6 +62,8 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
     val importState: StateFlow<ImportState> = _importState.asStateFlow()
 
     val offlineModelsState: StateFlow<OfflineModelsUiState> = container.offlineModelManager.uiState
+    val downloadedTranslateLangs: StateFlow<Set<String>> = container.offlineTranslatorService.downloadedLangCodes
+    val downloadingTranslateLangs: StateFlow<Set<String>> = container.offlineTranslatorService.downloadingLangCodes
 
     private val _isPreviewingMinorEngine = MutableStateFlow(false)
     val isPreviewingMinorEngine: StateFlow<Boolean> = _isPreviewingMinorEngine.asStateFlow()
@@ -73,6 +75,7 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val savedActive = container.settingsRepository.settings.first().activeOfflineModelId
             container.offlineModelManager.refreshInventory(preferredActiveId = savedActive)
+            container.offlineTranslatorService.refreshDownloadedModels()
         }
     }
 
@@ -193,6 +196,44 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun updateDefaultContourShape(shapeName: String) {
+        viewModelScope.launch {
+            container.settingsRepository.updateDefaultContourShape(shapeName)
+        }
+    }
+
+    fun updateGpuCloneEngine(engineId: String) {
+        viewModelScope.launch {
+            container.settingsRepository.updateGpuCloneEngine(engineId)
+        }
+    }
+
+    fun refreshTranslatePacks() {
+        viewModelScope.launch {
+            container.offlineTranslatorService.refreshDownloadedModels()
+        }
+    }
+
+    fun downloadTranslatePack(langCode: String, displayName: String, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = container.offlineTranslatorService.downloadLanguagePack(langCode)
+            res.fold(
+                onSuccess = { onResult("$displayName offline translation pack ready (~30 MB)!") },
+                onFailure = { err -> onResult(err.localizedMessage ?: "Failed to download $displayName pack.") }
+            )
+        }
+    }
+
+    fun deleteTranslatePack(langCode: String, displayName: String, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = container.offlineTranslatorService.deleteLanguagePack(langCode)
+            res.fold(
+                onSuccess = { onResult("Removed $displayName offline translation pack.") },
+                onFailure = { err -> onResult(err.localizedMessage ?: "Failed to remove pack.") }
+            )
+        }
+    }
+
     fun selectActiveOfflineModel(modelId: String) {
         container.offlineModelManager.setActiveModel(modelId)
         viewModelScope.launch {
@@ -205,8 +246,12 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
             val res = container.offlineModelManager.downloadCatalogModel(spec)
             res.fold(
                 onSuccess = {
-                    selectActiveOfflineModel(spec.id)
-                    onResult("${spec.name} downloaded & ready offline!")
+                    if (spec.stage == com.example.data.models.OfflineModelStage.TTS_VOICE) {
+                        selectActiveOfflineModel(spec.id)
+                        onResult("${spec.name} downloaded & active offline!")
+                    } else {
+                        onResult("${spec.name} saved offline (${spec.tierLabel} ${spec.stage.badge}).")
+                    }
                 },
                 onFailure = { err ->
                     onResult(err.localizedMessage ?: "Model download failed.")

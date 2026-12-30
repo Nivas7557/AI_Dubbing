@@ -34,7 +34,14 @@ enum class OfflineModelKind(val badge: String) {
     CUSTOM_ENGINE("CUSTOM")
 }
 
-// Metadata for a single catalog or user-added offline voice model.
+// Categorizes offline AI engines across the 3 dubbing pipeline stages.
+enum class OfflineModelStage(val label: String, val badge: String) {
+    STT_BRAIN("Audio -> Text (STT Brain)", "STT BRAIN"),
+    TRANSLATE_BRAIN("Translate Brain", "TRANSLATE"),
+    TTS_VOICE("Text -> Audio (Voice Pack)", "TTS VOICE")
+}
+
+// Metadata for a single catalog or user-added offline AI brain / voice model.
 data class OfflineModelSpec(
     val id: String,
     val name: String,
@@ -47,7 +54,10 @@ data class OfflineModelSpec(
     val fileName: String,
     val configFileName: String? = null,
     val kind: OfflineModelKind,
-    val license: String
+    val license: String,
+    val stage: OfflineModelStage = OfflineModelStage.TTS_VOICE,
+    val tierLabel: String = "Balanced",
+    val runtimeStatus: String = "LIVE"
 )
 
 // Download lifecycle state exposed per model ID to MainSettingsScreen.
@@ -97,21 +107,90 @@ object OfflineModelCatalog {
             primaryUrl = "",
             fileName = "",
             kind = OfflineModelKind.BUILT_IN_MINOR,
-            license = "Built-in"
+            license = "Built-in",
+            stage = OfflineModelStage.TTS_VOICE,
+            tierLabel = "Built-In",
+            runtimeStatus = "LIVE"
         ),
+        // --- Stage 1: Open-Source STT Brains (Audio -> Text) by size tier ---
+        OfflineModelSpec(
+            id = "whisper_tiny_onnx",
+            name = "Whisper Tiny (Quantized ONNX)",
+            languageLabel = "99 Languages (incl. te/hi)",
+            genderLabel = "Encoder",
+            description = "Basic ultra-light speech recognition encoder (~39 MB, int8). Pre-stage offline for whisper.cpp / sherpa-onnx companion runtimes or local archive.",
+            approxSizeMb = 39.0f,
+            primaryUrl = "https://huggingface.co/Xenova/whisper-tiny/resolve/main/onnx/encoder_model_quantized.onnx",
+            fileName = "whisper-tiny-encoder-int8.onnx",
+            kind = OfflineModelKind.OPEN_SOURCE_ONNX,
+            license = "MIT",
+            stage = OfflineModelStage.STT_BRAIN,
+            tierLabel = "Basic",
+            runtimeStatus = "COMPANION"
+        ),
+        OfflineModelSpec(
+            id = "whisper_base_onnx",
+            name = "Whisper Base (Quantized ONNX)",
+            languageLabel = "99 Languages (incl. te/hi)",
+            genderLabel = "Encoder",
+            description = "Balanced speech recognition encoder (~142 MB) with stronger Indian accent & noise handling. Stored offline for native/companion STT runtimes.",
+            approxSizeMb = 142.0f,
+            primaryUrl = "https://huggingface.co/Xenova/whisper-base/resolve/main/onnx/encoder_model_quantized.onnx",
+            fileName = "whisper-base-encoder-int8.onnx",
+            kind = OfflineModelKind.OPEN_SOURCE_ONNX,
+            license = "MIT",
+            stage = OfflineModelStage.STT_BRAIN,
+            tierLabel = "Balanced",
+            runtimeStatus = "COMPANION"
+        ),
+        OfflineModelSpec(
+            id = "whisper_small_onnx",
+            name = "Whisper Small (Quantized ONNX)",
+            languageLabel = "99 Languages (incl. te/hi)",
+            genderLabel = "Encoder",
+            description = "Advanced higher-accuracy speech encoder (~464 MB) for fast dialogue & regional Telugu/Hindi phrasing. Pre-download for companion STT / PC GPU.",
+            approxSizeMb = 464.0f,
+            primaryUrl = "https://huggingface.co/Xenova/whisper-small/resolve/main/onnx/encoder_model_quantized.onnx",
+            fileName = "whisper-small-encoder-int8.onnx",
+            kind = OfflineModelKind.OPEN_SOURCE_ONNX,
+            license = "MIT",
+            stage = OfflineModelStage.STT_BRAIN,
+            tierLabel = "Advanced",
+            runtimeStatus = "COMPANION"
+        ),
+        // --- Stage 2: Open-Source Translation Brains (Text -> Target Lang) ---
+        OfflineModelSpec(
+            id = "nllb_200_600m_onnx",
+            name = "NLLB-200 Distilled 600M (ONNX int8)",
+            languageLabel = "200 Languages (incl. te/ml)",
+            genderLabel = "Encoder",
+            description = "Advanced Meta open-source multilingual translation brain (~615 MB int8 encoder). Pre-stage offline alongside LIVE ML Kit Translate packs above.",
+            approxSizeMb = 615.0f,
+            primaryUrl = "https://huggingface.co/Xenova/nllb-200-distilled-600M/resolve/main/onnx/encoder_model_quantized.onnx",
+            fileName = "nllb-200-600m-encoder-int8.onnx",
+            kind = OfflineModelKind.OPEN_SOURCE_ONNX,
+            license = "CC-BY-NC",
+            stage = OfflineModelStage.TRANSLATE_BRAIN,
+            tierLabel = "Advanced",
+            runtimeStatus = "COMPANION"
+        ),
+        // --- Stage 3: Neural TTS Voice Packs (Text -> Audio) LIVE via embedded ONNX Runtime ---
         OfflineModelSpec(
             id = "piper_te_maya_medium",
             name = "Piper Telugu • Maya",
             languageLabel = "Telugu (te_IN)",
             genderLabel = "Female",
-            description = "Compact MIT-licensed neural Telugu voice ONNX model from HuggingFace rhasspy/piper-voices. One-time download.",
+            description = "Compact MIT-licensed neural Telugu voice ONNX model from HuggingFace rhasspy/piper-voices. Runs live offline on-device.",
             approxSizeMb = 31.7f,
             primaryUrl = "https://huggingface.co/rhasspy/piper-voices/resolve/main/te/te_IN/maya/medium/te_IN-maya-medium.onnx",
             configUrl = "https://huggingface.co/rhasspy/piper-voices/resolve/main/te/te_IN/maya/medium/te_IN-maya-medium.onnx.json",
             fileName = "te_IN-maya-medium.onnx",
             configFileName = "te_IN-maya-medium.onnx.json",
             kind = OfflineModelKind.OPEN_SOURCE_ONNX,
-            license = "MIT / CC"
+            license = "MIT / CC",
+            stage = OfflineModelStage.TTS_VOICE,
+            tierLabel = "Basic",
+            runtimeStatus = "LIVE"
         ),
         OfflineModelSpec(
             id = "piper_te_padmavathi_medium",
@@ -125,7 +204,10 @@ object OfflineModelCatalog {
             fileName = "te_IN-padmavathi-medium.onnx",
             configFileName = "te_IN-padmavathi-medium.onnx.json",
             kind = OfflineModelKind.OPEN_SOURCE_ONNX,
-            license = "MIT / CC"
+            license = "MIT / CC",
+            stage = OfflineModelStage.TTS_VOICE,
+            tierLabel = "Balanced",
+            runtimeStatus = "LIVE"
         ),
         OfflineModelSpec(
             id = "piper_te_venkatesh_medium",
@@ -139,7 +221,10 @@ object OfflineModelCatalog {
             fileName = "te_IN-venkatesh-medium.onnx",
             configFileName = "te_IN-venkatesh-medium.onnx.json",
             kind = OfflineModelKind.OPEN_SOURCE_ONNX,
-            license = "MIT / CC"
+            license = "MIT / CC",
+            stage = OfflineModelStage.TTS_VOICE,
+            tierLabel = "Balanced",
+            runtimeStatus = "LIVE"
         ),
         OfflineModelSpec(
             id = "piper_hi_rohan_medium",
@@ -153,7 +238,10 @@ object OfflineModelCatalog {
             fileName = "hi_IN-rohan-medium.onnx",
             configFileName = "hi_IN-rohan-medium.onnx.json",
             kind = OfflineModelKind.OPEN_SOURCE_ONNX,
-            license = "MIT / CC"
+            license = "MIT / CC",
+            stage = OfflineModelStage.TTS_VOICE,
+            tierLabel = "Balanced",
+            runtimeStatus = "LIVE"
         ),
         OfflineModelSpec(
             id = "piper_en_lessac_medium",
@@ -167,7 +255,10 @@ object OfflineModelCatalog {
             fileName = "en_US-lessac-medium.onnx",
             configFileName = "en_US-lessac-medium.onnx.json",
             kind = OfflineModelKind.OPEN_SOURCE_ONNX,
-            license = "MIT / CC"
+            license = "MIT / CC",
+            stage = OfflineModelStage.TTS_VOICE,
+            tierLabel = "Balanced",
+            runtimeStatus = "LIVE"
         )
     )
 }
@@ -258,12 +349,13 @@ class OfflineModelManager(private val context: Context) {
         _uiState.update { it.copy(activeModelId = modelId) }
     }
 
-    // Returns the active downloaded (.onnx, .onnx.json?) file pair when an ONNX model is installed & selected.
+    // Returns the active downloaded (.onnx, .onnx.json?) file pair when a live TTS/custom ONNX model is selected.
     fun getActiveOnnxFiles(): Pair<File, File?>? {
         val state = _uiState.value
         val activeId = state.activeModelId
         if (activeId == OfflineModelCatalog.BUILT_IN_MINOR_ID) return null
         val spec = (state.catalog + state.customModels).firstOrNull { it.id == activeId } ?: return null
+        if (spec.stage != OfflineModelStage.TTS_VOICE && spec.kind != OfflineModelKind.CUSTOM_ENGINE) return null
         val dir = modelDir(spec.id)
         val modelFile = File(dir, spec.fileName)
         if (!modelFile.exists() || modelFile.length() < 10_000L) return null

@@ -80,14 +80,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.OfflineTranslateCatalog
 import com.example.data.models.ModelDownloadState
 import com.example.data.models.OfflineModelCatalog
 import com.example.data.models.OfflineModelKind
 import com.example.data.models.OfflineModelManager
 import com.example.data.models.OfflineModelSpec
+import com.example.data.models.OfflineModelStage
 import com.example.domain.model.DubEngineMode
 import com.example.domain.model.DubLanguage
 import com.example.ui.components.AdvancedModulationPanel
+import com.example.ui.components.MlKitTranslatePackCard
+import com.example.ui.components.OfflinePipelineOverviewCard
+import com.example.ui.components.PitchCurveSelectorCard
+import com.example.ui.components.SpeechSpeedAndPitchCard
 import com.example.ui.viewmodel.StudioViewModel
 import kotlinx.coroutines.launch
 
@@ -96,9 +102,16 @@ private enum class MainSettingsTab(
     val icon: ImageVector,
     val tag: String
 ) {
-    MODELS("Models", StudioIcons.Memory, "settings_tab_models"),
-    CUSTOM("Custom AI", StudioIcons.AddLink, "settings_tab_custom"),
-    MODULATION("Modulation", StudioIcons.Tune, "settings_tab_modulation")
+    MODELS("AI Brains", StudioIcons.Memory, "settings_tab_models"),
+    MODULATION("Voice & Dub", StudioIcons.Tune, "settings_tab_modulation"),
+    CUSTOM("Custom AI", StudioIcons.AddLink, "settings_tab_custom")
+}
+
+private enum class OfflineBrainFilter(val label: String) {
+    ALL("All"),
+    TRANSLATE("Translate (Live)"),
+    STT("STT Brains"),
+    TTS("TTS Voices")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -114,11 +127,16 @@ fun MainSettingsScreen(
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val modelsState by viewModel.offlineModelsState.collectAsStateWithLifecycle()
+    val downloadedTranslateLangs by viewModel.downloadedTranslateLangs.collectAsStateWithLifecycle()
+    val downloadingTranslateLangs by viewModel.downloadingTranslateLangs.collectAsStateWithLifecycle()
     val isPreviewingMinor by viewModel.isPreviewingMinorEngine.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(MainSettingsTab.MODELS) }
+    var brainFilter by rememberSaveable { mutableStateOf(OfflineBrainFilter.ALL) }
     var customName by rememberSaveable { mutableStateOf("") }
     var customUrl by rememberSaveable { mutableStateOf("") }
+
+    val installedOnnxCount = modelsState.states.values.count { it is ModelDownloadState.Installed }
 
     val localModelPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -153,7 +171,7 @@ fun MainSettingsScreen(
                     Column {
                         Text("Studio Settings", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Offline Models • Custom AI • Modulation",
+                            text = "Offline AI Brains • Voice Curves • Custom AI",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -218,28 +236,107 @@ fun MainSettingsScreen(
             ) { tab ->
                 when (tab) {
                     MainSettingsTab.MODELS -> {
+                        val openSourceModels = modelsState.catalog.filter { it.kind == OfflineModelKind.OPEN_SOURCE_ONNX }
+                        val filteredBrains = openSourceModels.filter { spec ->
+                            when (brainFilter) {
+                                OfflineBrainFilter.ALL -> true
+                                OfflineBrainFilter.TRANSLATE -> spec.stage == OfflineModelStage.TRANSLATE_BRAIN
+                                OfflineBrainFilter.STT -> spec.stage == OfflineModelStage.STT_BRAIN
+                                OfflineBrainFilter.TTS -> spec.stage == OfflineModelStage.TTS_VOICE
+                            }
+                        }
                         LazyColumn(
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             item {
-                                BuiltInMinorEngineCard(
-                                    isActive = modelsState.activeModelId == OfflineModelCatalog.BUILT_IN_MINOR_ID,
-                                    preferMinorDefault = settings.preferBuiltInMinorEngine,
-                                    isPreviewing = isPreviewingMinor,
-                                    onTogglePreferMinor = viewModel::updatePreferBuiltInMinorEngine,
-                                    onSetActive = { viewModel.selectActiveOfflineModel(OfflineModelCatalog.BUILT_IN_MINOR_ID) },
-                                    onPreviewVoice = {
-                                        viewModel.previewBuiltInMinorVoice(
-                                            language = DubLanguage.fromCodeOrName(settings.defaultTargetLanguageCode),
-                                            profile = settings.modulationProfile
-                                        ) { msg ->
-                                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                                        }
-                                    },
-                                    onInstallSystemVoices = openSystemTtsInstaller
+                                OfflinePipelineOverviewCard(
+                                    installedTranslateCount = downloadedTranslateLangs.size,
+                                    installedOnnxCount = installedOnnxCount
                                 )
+                            }
+
+                            item {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                                ) {
+                                    OfflineBrainFilter.entries.forEach { f ->
+                                        FilterChip(
+                                            selected = brainFilter == f,
+                                            onClick = { brainFilter = f },
+                                            label = { Text(f.label) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("brain_filter_${f.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (brainFilter == OfflineBrainFilter.ALL || brainFilter == OfflineBrainFilter.TRANSLATE) {
+                                item {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Live Offline Translation Packs",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "ML Kit • ~30 MB/lang",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                items(
+                                    items = OfflineTranslateCatalog.packs,
+                                    key = { "mlkit_${it.isoCode}" }
+                                ) { pack ->
+                                    MlKitTranslatePackCard(
+                                        pack = pack,
+                                        isInstalled = downloadedTranslateLangs.contains(pack.isoCode),
+                                        isDownloading = downloadingTranslateLangs.contains(pack.isoCode),
+                                        onDownload = {
+                                            viewModel.downloadTranslatePack(pack.isoCode, pack.displayName) { msg ->
+                                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                                            }
+                                        },
+                                        onDelete = {
+                                            viewModel.deleteTranslatePack(pack.isoCode, pack.displayName) { msg ->
+                                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (brainFilter == OfflineBrainFilter.ALL || brainFilter == OfflineBrainFilter.TTS) {
+                                item {
+                                    BuiltInMinorEngineCard(
+                                        isActive = modelsState.activeModelId == OfflineModelCatalog.BUILT_IN_MINOR_ID,
+                                        preferMinorDefault = settings.preferBuiltInMinorEngine,
+                                        isPreviewing = isPreviewingMinor,
+                                        onTogglePreferMinor = viewModel::updatePreferBuiltInMinorEngine,
+                                        onSetActive = { viewModel.selectActiveOfflineModel(OfflineModelCatalog.BUILT_IN_MINOR_ID) },
+                                        onPreviewVoice = {
+                                            viewModel.previewBuiltInMinorVoice(
+                                                language = DubLanguage.fromCodeOrName(settings.defaultTargetLanguageCode),
+                                                profile = settings.modulationProfile
+                                            ) { msg ->
+                                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                                            }
+                                        },
+                                        onInstallSystemVoices = openSystemTtsInstaller
+                                    )
+                                }
                             }
 
                             item {
@@ -249,7 +346,12 @@ fun MainSettingsScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "Open-Source Voice Models (One-Time)",
+                                        text = when (brainFilter) {
+                                            OfflineBrainFilter.STT -> "STT Brains • Basic -> Advanced"
+                                            OfflineBrainFilter.TRANSLATE -> "Advanced Translation Brain (ONNX)"
+                                            OfflineBrainFilter.TTS -> "TTS Voice Packs (Piper ONNX)"
+                                            OfflineBrainFilter.ALL -> "Open-Source AI Brains & Voices"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -262,7 +364,7 @@ fun MainSettingsScreen(
                             }
 
                             items(
-                                items = modelsState.catalog.filter { it.kind == OfflineModelKind.OPEN_SOURCE_ONNX },
+                                items = filteredBrains,
                                 key = { it.id }
                             ) { spec ->
                                 val state = modelsState.states[spec.id] ?: ModelDownloadState.NotInstalled
@@ -301,7 +403,7 @@ fun MainSettingsScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "Native C++ ONNX Runtime Brain (ai.onnxruntime) is bundled! Downloaded Piper .onnx + .onnx.json voice models run directly offline on-device, with seamless fallback to the chunked VoxDub Minor Offline Engine so no dialogue line is ever skipped.",
+                                        text = "LIVE offline engines today: Audio Extraction (MediaCodec), Translation (ML Kit packs above), and Voice Rebuild (VoxDub Minor Engine + Piper ONNX voices). Whisper & NLLB encoders are pre-stageable by size (Basic -> Advanced) for companion native STT/NMT runtimes or PC GPU.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(12.dp)
@@ -537,12 +639,28 @@ fun MainSettingsScreen(
                             }
 
                             item {
+                                SpeechSpeedAndPitchCard(
+                                    profile = settings.modulationProfile,
+                                    onUpdateProfile = viewModel::updateModulationProfile
+                                )
+                            }
+
+                            item {
+                                PitchCurveSelectorCard(
+                                    selectedShapeName = settings.defaultContourShape,
+                                    onSelectShape = { shape ->
+                                        viewModel.updateDefaultContourShape(shape.name)
+                                    }
+                                )
+                            }
+
+                            item {
                                 AdvancedModulationPanel(
                                     profile = settings.modulationProfile,
                                     onUpdateProfile = viewModel::updateModulationProfile,
-                                    title = "Default Voice Modulation Rack",
-                                    subtitle = "Applied automatically during dialogue synthesis & offline engine preview",
-                                    initiallyExpanded = true
+                                    title = "Fine Voice Modulation Rack",
+                                    subtitle = "Warmth, air, breathiness, formant & vibrato",
+                                    initiallyExpanded = false
                                 )
                             }
                         }
@@ -729,7 +847,7 @@ private fun OfflineModelDownloadCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${spec.languageLabel} • ${spec.genderLabel} • ${spec.license}" +
+                        text = "${spec.stage.badge} • ${spec.tierLabel} • ${spec.languageLabel}" +
                             if (spec.approxSizeMb > 0f) " • ~${String.format(java.util.Locale.US, "%.1f MB", spec.approxSizeMb)}" else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
@@ -738,8 +856,9 @@ private fun OfflineModelDownloadCard(
                 Surface(
                     color = when {
                         isActive -> MaterialTheme.colorScheme.primary
-                        state is ModelDownloadState.Installed -> MaterialTheme.colorScheme.primaryContainer
+                        state is ModelDownloadState.Installed && spec.runtimeStatus == "LIVE" -> MaterialTheme.colorScheme.primaryContainer
                         state is ModelDownloadState.Paused -> MaterialTheme.colorScheme.tertiaryContainer
+                        spec.runtimeStatus != "LIVE" -> MaterialTheme.colorScheme.surfaceContainerHighest
                         else -> MaterialTheme.colorScheme.surfaceContainerHighest
                     },
                     shape = RoundedCornerShape(50)
@@ -748,12 +867,13 @@ private fun OfflineModelDownloadCard(
                         text = when {
                             isActive -> "ACTIVE"
                             state is ModelDownloadState.Paused -> "PAUSED"
-                            else -> spec.kind.badge
+                            spec.runtimeStatus != "LIVE" -> "STORAGE"
+                            else -> spec.tierLabel.uppercase(java.util.Locale.US)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = when {
                             isActive -> MaterialTheme.colorScheme.onPrimary
-                            state is ModelDownloadState.Installed -> MaterialTheme.colorScheme.onPrimaryContainer
+                            state is ModelDownloadState.Installed && spec.runtimeStatus == "LIVE" -> MaterialTheme.colorScheme.onPrimaryContainer
                             state is ModelDownloadState.Paused -> MaterialTheme.colorScheme.onTertiaryContainer
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -863,9 +983,10 @@ private fun OfflineModelDownloadCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val canActivateAsTts = spec.stage == OfflineModelStage.TTS_VOICE || spec.kind == OfflineModelKind.CUSTOM_ENGINE
                         FilledTonalButton(
                             onClick = onActivate,
-                            enabled = !isActive,
+                            enabled = canActivateAsTts && !isActive,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -875,10 +996,10 @@ private fun OfflineModelDownloadCard(
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                if (isActive) {
-                                    "Active (${OfflineModelManager.formatBytes(state.sizeBytes)})"
-                                } else {
-                                    "Activate (${OfflineModelManager.formatBytes(state.sizeBytes)})"
+                                when {
+                                    !canActivateAsTts -> "Saved (${OfflineModelManager.formatBytes(state.sizeBytes)})"
+                                    isActive -> "Active (${OfflineModelManager.formatBytes(state.sizeBytes)})"
+                                    else -> "Activate (${OfflineModelManager.formatBytes(state.sizeBytes)})"
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

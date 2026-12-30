@@ -30,7 +30,9 @@ data class StudioSettings(
     val audioFxRack: AudioFxRackSettings = AudioFxRackSettings(),
     val modulationProfile: VoiceModulationProfile = VoiceModulationProfile(),
     val activeOfflineModelId: String = "builtin_minor_offline_tts",
-    val preferBuiltInMinorEngine: Boolean = false
+    val preferBuiltInMinorEngine: Boolean = true,
+    val defaultContourShape: String = "STEADY",
+    val gpuCloneEngine: String = "qwen3_telugu_seedvc"
 )
 
 // Reads and writes StudioSettings safely using clamped values on DataStore.
@@ -72,6 +74,8 @@ class SettingsRepository(private val context: Context) {
         val MOD_SWING = floatPreferencesKey("mod_expression_swing")
         val ACTIVE_OFFLINE_MODEL = stringPreferencesKey("active_offline_model_id")
         val PREFER_MINOR_ENGINE = booleanPreferencesKey("prefer_minor_offline_engine")
+        val DEFAULT_CONTOUR_SHAPE = stringPreferencesKey("default_contour_shape")
+        val GPU_CLONE_ENGINE = stringPreferencesKey("gpu_clone_engine")
     }
 
     // Reactive Flow mapping raw DataStore entries into a typed StudioSettings object.
@@ -117,7 +121,9 @@ class SettingsRepository(private val context: Context) {
                 expressionSwing = prefs[Keys.MOD_SWING] ?: 0.85f
             ),
             activeOfflineModelId = prefs[Keys.ACTIVE_OFFLINE_MODEL] ?: "builtin_minor_offline_tts",
-            preferBuiltInMinorEngine = prefs[Keys.PREFER_MINOR_ENGINE] ?: false
+            preferBuiltInMinorEngine = prefs[Keys.PREFER_MINOR_ENGINE] ?: true,
+            defaultContourShape = prefs[Keys.DEFAULT_CONTOUR_SHAPE] ?: "STEADY",
+            gpuCloneEngine = prefs[Keys.GPU_CLONE_ENGINE] ?: "qwen3_telugu_seedvc"
         )
     }
 
@@ -207,6 +213,20 @@ class SettingsRepository(private val context: Context) {
     suspend fun updatePreferBuiltInMinorEngine(enabled: Boolean) {
         context.studioDataStore.edit { prefs ->
             prefs[Keys.PREFER_MINOR_ENGINE] = enabled
+        }
+    }
+
+    // Persists the default pitch modulation curve shape used across voice synthesis & presets.
+    suspend fun updateDefaultContourShape(shapeName: String) {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_CONTOUR_SHAPE] = shapeName
+        }
+    }
+
+    // Persists the user-selected voice clone engine sent to Colab/Kaggle GPU workers.
+    suspend fun updateGpuCloneEngine(engineId: String) {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.GPU_CLONE_ENGINE] = engineId.trim().ifBlank { "qwen3_telugu_seedvc" }
         }
     }
 }

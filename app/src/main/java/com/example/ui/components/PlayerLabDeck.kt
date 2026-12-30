@@ -417,8 +417,8 @@ fun OpenSourceOfflineModelsCard(
                 note = "Verified one-time HuggingFace downloads (31–63 MB) with zero API limits."
             )
             OfflineModelRow(
-                name = "AI4Bharat IndicF5 + Seed-VC + MuseTalk v1.5 (Option 2 Free GPU)",
-                note = "Native Telugu cloning + 1:1 emotion transfer + T4 visual lip & expression sync."
+                name = "Qwen3-TTS 1.7B Telugu / IndicF5 + Seed-VC + MuseTalk v1.5 (Free GPU)",
+                note = "Cross-lingual actor voice clone (x-vector + te2dev), smart timing & ~80% T4 lip-sync."
             )
             OfflineModelRow(
                 name = "Custom AI Engine (One-Time URL / File)",

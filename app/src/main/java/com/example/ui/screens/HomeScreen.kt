@@ -31,7 +31,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import com.example.ui.theme.StudioIcons
 import androidx.compose.material3.AlertDialog
@@ -81,14 +83,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.example.ui.components.ColabStatusCard
 import com.example.ui.components.StatusPill
 import com.example.ui.viewmodel.ColabConnectionState
 import com.example.ui.viewmodel.ImportState
 import com.example.ui.viewmodel.StudioViewModel
+
+private enum class DashboardStatusFilter(val label: String) {
+    ALL("All"),
+    READY("Ready"),
+    SCRIPT("Script"),
+    DRAFT("Draft"),
+    FAILED("Failed")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,9 +115,40 @@ fun HomeScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val colabState by viewModel.colabState.collectAsStateWithLifecycle()
     val importState by viewModel.importState.collectAsStateWithLifecycle()
+    val offlineState by viewModel.offlineModelsState.collectAsStateWithLifecycle()
+    val downloadedTranslateLangs by viewModel.downloadedTranslateLangs.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showUsageGuide by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var activeFilter by rememberSaveable { mutableStateOf(DashboardStatusFilter.ALL) }
+
+    val installedOnnxCount = offlineState.states.values.count {
+        it is com.example.data.models.ModelDownloadState.Installed
+    }
+    val totalOfflineAssets = installedOnnxCount + downloadedTranslateLangs.size
+
+    val filteredProjects = remember(projects, searchQuery, activeFilter) {
+        val q = searchQuery.trim().lowercase()
+        projects.filter { project ->
+            val matchesFilter = when (activeFilter) {
+                DashboardStatusFilter.ALL -> true
+                DashboardStatusFilter.READY -> project.status == ProjectStatus.READY.name
+                DashboardStatusFilter.SCRIPT -> project.status == ProjectStatus.SCRIPT_READY.name
+                DashboardStatusFilter.DRAFT -> project.status == ProjectStatus.DRAFT.name ||
+                    project.status == ProjectStatus.ANALYZING.name ||
+                    project.status == ProjectStatus.SYNTHESIZING.name
+                DashboardStatusFilter.FAILED -> project.status == ProjectStatus.FAILED.name
+            }
+            if (!matchesFilter) return@filter false
+            if (q.isEmpty()) return@filter true
+            val langName = DubLanguage.fromCodeOrName(project.targetLanguageCode).displayName.lowercase()
+            project.title.lowercase().contains(q) ||
+                langName.contains(q) ||
+                project.sourceLanguage.lowercase().contains(q) ||
+                project.voiceProfileSummary.lowercase().contains(q)
+        }
+    }
 
     LaunchedEffect(importState) {
         if (importState is ImportState.Error) {
@@ -211,7 +254,6 @@ fun HomeScreen(
                 item {
                     val isConnected = colabState is ColabConnectionState.Connected
                     val isLinked = settings.colabServerUrl.isNotBlank()
-                    val offlineState by viewModel.offlineModelsState.collectAsStateWithLifecycle()
                     val activeModelName = (offlineState.catalog + offlineState.customModels)
                         .firstOrNull { it.id == offlineState.activeModelId }?.name
                         ?: "Minor Offline Engine"
@@ -311,14 +353,17 @@ fun HomeScreen(
                     }
                 }
 
-                // Dubbing Status Dashboard
+                // Dubbing Status Dashboard (4 compact metric tiles)
                 item {
                     val readyCount = projects.count { it.status == ProjectStatus.READY.name }
-                    val processingCount = projects.count {
-                        it.status == ProjectStatus.ANALYZING.name || it.status == ProjectStatus.SYNTHESIZING.name
+                    val draftCount = projects.count {
+                        it.status == ProjectStatus.DRAFT.name ||
+                            it.status == ProjectStatus.SCRIPT_READY.name ||
+                            it.status == ProjectStatus.ANALYZING.name ||
+                            it.status == ProjectStatus.SYNTHESIZING.name
                     }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         DashboardMetricTile(
@@ -334,9 +379,15 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                         DashboardMetricTile(
-                            label = "Active",
-                            value = processingCount.toString(),
+                            label = "In Work",
+                            value = draftCount.toString(),
                             accent = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardMetricTile(
+                            label = "Offline",
+                            value = totalOfflineAssets.toString(),
+                            accent = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -383,21 +434,75 @@ fun HomeScreen(
                 }
 
                 item {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Dubbing Projects (${projects.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "Zero-Cost Hybrid AI",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Dubbing Projects (${filteredProjects.size}/${projects.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "Search & Quick Actions",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        if (projects.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search clips, language or voice tone...") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Search, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("dashboard_search_input")
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            ) {
+                                DashboardStatusFilter.entries.forEach { filter ->
+                                    val count = when (filter) {
+                                        DashboardStatusFilter.ALL -> projects.size
+                                        DashboardStatusFilter.READY -> projects.count { it.status == ProjectStatus.READY.name }
+                                        DashboardStatusFilter.SCRIPT -> projects.count { it.status == ProjectStatus.SCRIPT_READY.name }
+                                        DashboardStatusFilter.DRAFT -> projects.count {
+                                            it.status == ProjectStatus.DRAFT.name ||
+                                                it.status == ProjectStatus.ANALYZING.name ||
+                                                it.status == ProjectStatus.SYNTHESIZING.name
+                                        }
+                                        DashboardStatusFilter.FAILED -> projects.count { it.status == ProjectStatus.FAILED.name }
+                                    }
+                                    FilterChip(
+                                        selected = activeFilter == filter,
+                                        onClick = { activeFilter = filter },
+                                        label = { Text("${filter.label} ($count)") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier.testTag("dashboard_filter_${filter.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -411,8 +516,38 @@ fun HomeScreen(
                             }
                         )
                     }
+                } else if (filteredProjects.isEmpty()) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(20.dp)
+                            ) {
+                                Text("No matching projects", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Try another keyword or clear the status filter.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        activeFilter = DashboardStatusFilter.ALL
+                                    }
+                                ) {
+                                    Text("Clear Search & Filters")
+                                }
+                            }
+                        }
+                    }
                 } else {
-                    items(projects, key = { it.id }) { project ->
+                    items(filteredProjects, key = { it.id }) { project ->
                         ProjectItemCard(
                             project = project,
                             onOpenConsole = { onOpenDubConsole(project.id) },

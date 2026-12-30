@@ -169,9 +169,9 @@ class GeminiDubbingService(private val context: Context) {
             1. SENTENCE-LEVEL TIMING: Split cleanly at natural pauses so cues are ideally 1.8s–6.5s long. NEVER cram 10+ seconds of multiple sentences into one cue, and NEVER orphan a tiny < 0.6s mid-sentence tail fragment.
             2. TRUE SPEAKER GENDER: Identify each speaker's actual gender & warmth consistently across every cue (e.g., "Host (Warm Female)").
             3. AUTHENTIC EMOTION: Match real spoken & facial mood. Calm/warm/smiling advice MUST be NEUTRAL, TENDER, SERENE, or HAPPY — never falsely tag ANGRY/RAUDRA or SCORN/BIBHATSA.
-            4. NATURAL SPOKEN ${targetLanguage.displayName.uppercase(Locale.US)}: Transcribe every word verbatim in `originalText`. Translate the FULL meaning into natural, everyday, flowing spoken ${targetLanguage.displayName} in `dubbedText` — avoid stiff literal word-for-word phrasing and never drop phrases like "Oh yes" or closing words.
+            4. ISOCHRONOUS SPOKEN ${targetLanguage.displayName.uppercase(Locale.US)} (TIMING MATCH): Transcribe every word verbatim in `originalText`. Translate the FULL emotional meaning into natural, everyday, flowing spoken ${targetLanguage.displayName} in `dubbedText` — avoid stiff literal bookish words. Match each cue's spoken length to its [startMs, endMs] duration (~3.0–4.2 syllables/sec for Telugu/Indic, concise natural phrasing when the clip is tight so nothing gets cut or rushed; if the translation is slightly shorter than the English clip, keep it crisp and calm with natural pauses rather than adding filler words).
             5. SMOOTH CONTINUITY: Align [startMs, endMs] inside [0, ${telemetry.durationMs}] with zero overlaps and natural short breaths (~50–150ms) between sentences.
-            6. PROSODY: Keep pitchScale in 0.88..1.14, speakingRate in 0.90..1.14, energyLevel in 0.40..0.90.
+            6. PROSODY: Keep pitchScale in 0.88..1.14, speakingRate in 0.92..1.10, energyLevel in 0.40..0.90.
             7. Output pure spoken dialogue with natural punctuation (,, ., ?, !) and ZERO brackets or stage directions.
             8. If there is no speech, return 1 scene cue inside [0, ${minOf(telemetry.durationMs, 4000L)}].
         """.trimIndent()
