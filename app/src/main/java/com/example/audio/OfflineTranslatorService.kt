@@ -187,7 +187,14 @@ class OfflineTranslatorService {
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
     ): Result<List<DialogueSegmentEntity>> = withContext(Dispatchers.IO) {
         if (segments.isEmpty()) return@withContext Result.success(emptyList())
-        val src = OfflineTranslateCatalog.resolveMlKitCode(sourceCodeOrName)
+        val rawSrc = sourceCodeOrName.trim().lowercase()
+        val isAutoSource = rawSrc.isBlank() || rawSrc == "auto" || rawSrc == "auto-detect"
+        val inferredSrc = if (isAutoSource) {
+            detectDominantScriptCode(segments.map { it.originalText })
+        } else {
+            null
+        }
+        val src = OfflineTranslateCatalog.resolveMlKitCode(inferredSrc ?: sourceCodeOrName)
             ?: return@withContext Result.failure(
                 IllegalArgumentException("Source language '$sourceCodeOrName' isn't supported offline yet.")
             )
@@ -202,6 +209,7 @@ class OfflineTranslatorService {
             .build()
         val translator = Translation.getClient(options)
         try {
+            _downloadingLangCodes.update { it + src + dst }
             val conditions = DownloadConditions.Builder().build()
             suspendCancellableCoroutine<Unit> { cont ->
                 translator.downloadModelIfNeeded(conditions)
@@ -216,23 +224,136 @@ class OfflineTranslatorService {
                 val shouldSkipPlaceholder = raw.isBlank() ||
                     raw.startsWith("Speech burst #", ignoreCase = true) ||
                     raw.startsWith("Full clip cue", ignoreCase = true)
-                val outText = if (shouldSkipPlaceholder || src == dst) {
+                val outText = if (shouldSkipPlaceholder) {
                     seg.dubbedText.ifBlank { raw }
                 } else {
-                    suspendCancellableCoroutine<String> { cont ->
-                        translator.translate(raw)
-                            .addOnSuccessListener { out -> if (cont.isActive) cont.resume(out) }
-                            .addOnFailureListener { err -> if (cont.isActive) cont.resumeWithException(err) }
+                    val cleanedInput = normalizeForTranslation(raw)
+                    if (cleanedInput.isBlank()) {
+                        seg.dubbedText.ifBlank { raw }
+                    } else if (src == dst) {
+                        cleanedInput
+                    } else {
+                        translatePreservingSentences(translator, cleanedInput)
                     }
                 }
-                updated.add(seg.copy(dubbedText = outText))
+                val finalDubbed = polishTranslatedOutput(outText, raw)
+                val recalculatedSyllables = estimateSpokenSyllables(finalDubbed).coerceAtLeast(1)
+                updated.add(
+                    seg.copy(
+                        dubbedText = finalDubbed,
+                        syllableCount = if (shouldSkipPlaceholder) seg.syllableCount else recalculatedSyllables
+                    )
+                )
                 onProgress(idx + 1, segments.size)
             }
             Result.success(updated)
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
+            _downloadingLangCodes.update { it - src - dst }
             runCatching { translator.close() }
         }
+    }
+
+    private suspend fun translatePreservingSentences(
+        translator: com.google.mlkit.nl.translate.Translator,
+        input: String
+    ): String {
+        val parts = input
+            .split(Regex("(?<=[.!?।])\\s+"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (parts.size <= 1) {
+            return suspendCancellableCoroutine { cont ->
+                translator.translate(input)
+                    .addOnSuccessListener { out -> if (cont.isActive) cont.resume(out) }
+                    .addOnFailureListener { err -> if (cont.isActive) cont.resumeWithException(err) }
+            }
+        }
+        val translatedParts = ArrayList<String>(parts.size)
+        for (part in parts) {
+            val out = suspendCancellableCoroutine<String> { cont ->
+                translator.translate(part)
+                    .addOnSuccessListener { res -> if (cont.isActive) cont.resume(res) }
+                    .addOnFailureListener { err -> if (cont.isActive) cont.resumeWithException(err) }
+            }
+            if (out.isNotBlank()) translatedParts.add(out.trim())
+        }
+        return translatedParts.joinToString(" ")
+    }
+
+    private fun normalizeForTranslation(raw: String): String {
+        return raw
+            .replace(Regex("\\[[^\\]]{1,24}\\]"), " ")
+            .replace(Regex("\\([^)]{1,24}\\)"), " ")
+            .replace('’', '\'')
+            .replace('‘', '\'')
+            .replace('“', '"')
+            .replace('”', '"')
+            .replace("…", "...")
+            .replace(Regex("\\.{4,}"), "...")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun polishTranslatedOutput(output: String, originalRaw: String): String {
+        val cleaned = output
+            .replace(Regex("\\s+([,.!?;:])"), "$1")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isBlank()) return originalRaw.trim()
+        val origTrim = originalRaw.trim()
+        val endsWithPunctuation = cleaned.last() in listOf('.', '!', '?', '।', '…')
+        return if (!endsWithPunctuation && origTrim.isNotEmpty()) {
+            when (origTrim.last()) {
+                '?' -> "$cleaned?"
+                '!' -> "$cleaned!"
+                else -> cleaned
+            }
+        } else {
+            cleaned
+        }
+    }
+
+    private fun detectDominantScriptCode(lines: List<String>): String? {
+        var te = 0
+        var hi = 0
+        var ta = 0
+        var kn = 0
+        var ja = 0
+        var latin = 0
+        lines.forEach { line ->
+            line.forEach { ch ->
+                val code = ch.code
+                when (code) {
+                    in 0x0C00..0x0C7F -> te++
+                    in 0x0900..0x097F -> hi++
+                    in 0x0B80..0x0BFF -> ta++
+                    in 0x0C80..0x0CFF -> kn++
+                    in 0x3040..0x30FF -> ja++
+                    in 0x0041..0x005A, in 0x0061..0x007A -> latin++
+                }
+            }
+        }
+        val best = listOf("te" to te, "hi" to hi, "ta" to ta, "kn" to kn, "ja" to ja, "en" to latin)
+            .maxByOrNull { it.second }
+        return best?.takeIf { it.second > 0 }?.first
+    }
+
+    private fun estimateSpokenSyllables(text: String): Int {
+        val clean = text.trim()
+        if (clean.isBlank()) return 1
+        val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        var total = 0
+        for (word in words) {
+            val hasNonLatin = word.any { it.code > 0x024F }
+            total += if (hasNonLatin) {
+                (word.length / 2).coerceAtLeast(2)
+            } else {
+                val vowelGroups = Regex("[aeiouyAEIOUY]+").findAll(word).count()
+                vowelGroups.coerceAtLeast(1)
+            }
+        }
+        return total.coerceAtLeast(1)
     }
 }

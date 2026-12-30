@@ -159,6 +159,18 @@ fun AdvancedModulationPanel(
                         ),
                         value = profile.pitchSemitones,
                         range = -12f..12f,
+                        liveHint = when {
+                            profile.pitchSemitones <= -2f -> "Lower, heavier voice"
+                            profile.pitchSemitones >= 2f -> "Higher, brighter voice"
+                            else -> "Natural speaker pitch"
+                        },
+                        guide = ControlGuideInfo(
+                            title = "Pitch Shift (Semitones)",
+                            summary = "Raises or lowers how deep or sharp the voice sounds without changing speaking speed.",
+                            lowLabel = "Deeper / heavier (good for villain or trailer voice)",
+                            highLabel = "Higher / lighter (good for younger or excited voice)",
+                            proTip = "Small changes (-2 to +2 st) keep the voice realistic."
+                        ),
                         testTag = "mod_slider_pitch",
                         onValueChange = { onUpdateProfile(profile.copy(pitchSemitones = it)) }
                     )
@@ -168,6 +180,18 @@ fun AdvancedModulationPanel(
                         valueBadge = String.format(Locale.US, "%.2fx", profile.speedMultiplier),
                         value = profile.speedMultiplier,
                         range = 0.60f..1.60f,
+                        liveHint = when {
+                            profile.speedMultiplier < 0.90f -> "Slower & more dramatic"
+                            profile.speedMultiplier > 1.12f -> "Faster to fit short lip slots"
+                            else -> "Natural conversation speed"
+                        },
+                        guide = ControlGuideInfo(
+                            title = "Speaking Speed",
+                            summary = "Controls how fast or slow the dubbed words are spoken.",
+                            lowLabel = "Slow, dramatic, emotional delivery",
+                            highLabel = "Fast delivery to catch up with rapid lips",
+                            proTip = "Use 1.05x–1.18x when Telugu/Hindi words are longer than English."
+                        ),
                         testTag = "mod_slider_speed",
                         onValueChange = { onUpdateProfile(profile.copy(speedMultiplier = it)) }
                     )
@@ -177,6 +201,18 @@ fun AdvancedModulationPanel(
                         valueBadge = "${(profile.emotionIntensity * 100).toInt()}%",
                         value = profile.emotionIntensity,
                         range = 0f..2f,
+                        liveHint = when {
+                            profile.emotionIntensity < 0.7f -> "Subtle, calm emotion"
+                            profile.emotionIntensity > 1.3f -> "Strong, dramatic acting"
+                            else -> "Balanced acting strength"
+                        },
+                        guide = ControlGuideInfo(
+                            title = "Emotion Intensity",
+                            summary = "Scales how strongly the selected mood/emotion affects voice rises, drops, and loudness.",
+                            lowLabel = "Soft & natural narration",
+                            highLabel = "Bold, theatrical acting",
+                            proTip = "Keep around 80%–120% for dialogue; raise to 150%+ for action scenes."
+                        ),
                         testTag = "mod_slider_intensity",
                         onValueChange = { onUpdateProfile(profile.copy(emotionIntensity = it)) }
                     )
@@ -191,6 +227,18 @@ fun AdvancedModulationPanel(
                         },
                         value = profile.valence,
                         range = -1f..1f,
+                        liveHint = when {
+                            profile.valence < -0.2f -> "Serious, sad, or tense tone"
+                            profile.valence > 0.2f -> "Happy, warm, or hopeful tone"
+                            else -> "Neutral emotional coloring"
+                        },
+                        guide = ControlGuideInfo(
+                            title = "Mood Tone (Dark ↔ Bright)",
+                            summary = "Shifts the emotional feeling between somber/serious and cheerful/uplifting.",
+                            lowLabel = "Darker: grief, suspense, anger",
+                            highLabel = "Brighter: joy, warmth, excitement",
+                            proTip = "Pair Dark with low Pitch for intense drama scenes."
+                        ),
                         testTag = "mod_slider_valence",
                         onValueChange = { onUpdateProfile(profile.copy(valence = it)) }
                     )
@@ -200,6 +248,18 @@ fun AdvancedModulationPanel(
                         valueBadge = "${(profile.arousal * 100).toInt()}%",
                         value = profile.arousal,
                         range = 0f..1f,
+                        liveHint = when {
+                            profile.arousal < 0.35f -> "Relaxed & quiet energy"
+                            profile.arousal > 0.72f -> "High energy & punchy"
+                            else -> "Normal speaking energy"
+                        },
+                        guide = ControlGuideInfo(
+                            title = "Vocal Energy / Arousal",
+                            summary = "Controls how calm or pumped-up the speaker sounds.",
+                            lowLabel = "Calm, sleepy, whispery",
+                            highLabel = "Urgent, heroic, shouting",
+                            proTip = "Lower energy works great for voiceovers and calm storytelling."
+                        ),
                         testTag = "mod_slider_arousal",
                         onValueChange = { onUpdateProfile(profile.copy(arousal = it)) }
                     )
@@ -242,6 +302,18 @@ fun AdvancedModulationPanel(
                                 },
                                 value = profile.formantDepth,
                                 range = -1f..1f,
+                                liveHint = when {
+                                    profile.formantDepth > 0.12f -> "Thicker chest / throat resonance"
+                                    profile.formantDepth < -0.12f -> "Lighter, younger voice character"
+                                    else -> "Original throat size"
+                                },
+                                guide = ControlGuideInfo(
+                                    title = "Formant / Throat Thickness",
+                                    summary = "Changes the physical size/thickness of the speaker's voice without changing musical pitch.",
+                                    lowLabel = "Lighter, thinner, youthful voice",
+                                    highLabel = "Thicker, heavier, mature voice",
+                                    proTip = "Use this with small Pitch changes to make two characters sound distinct."
+                                ),
                                 testTag = "mod_slider_formant",
                                 onValueChange = { onUpdateProfile(profile.copy(formantDepth = it)) }
                             )
@@ -251,6 +323,14 @@ fun AdvancedModulationPanel(
                                 valueBadge = "${(profile.vibratoDepth * 100).toInt()}%",
                                 value = profile.vibratoDepth,
                                 range = 0f..1f,
+                                liveHint = if (profile.vibratoDepth < 0.12f) "Steady voice" else "Adds trembling emotional waver",
+                                guide = ControlGuideInfo(
+                                    title = "Vibrato / Fear Tremor",
+                                    summary = "Adds subtle rapid pitch wobble so a voice sounds shaky, nervous, crying, or scared.",
+                                    lowLabel = "Completely steady & confident",
+                                    highLabel = "Shaky / trembling emotional delivery",
+                                    proTip = "Keep at 0% for normal talk; try 20%–40% for fear or weeping lines."
+                                ),
                                 testTag = "mod_slider_vibrato",
                                 onValueChange = { onUpdateProfile(profile.copy(vibratoDepth = it)) }
                             )
@@ -260,6 +340,14 @@ fun AdvancedModulationPanel(
                                 valueBadge = "${(profile.breathiness * 100).toInt()}%",
                                 value = profile.breathiness,
                                 range = 0f..1f,
+                                liveHint = if (profile.breathiness < 0.15f) "Crisp clear voice" else "Soft airy whisper texture",
+                                guide = ControlGuideInfo(
+                                    title = "Breathiness / Whisper Air",
+                                    summary = "Blends soft air texture into the voice for close-mic, romantic, or whispered lines.",
+                                    lowLabel = "Solid, clear studio projection",
+                                    highLabel = "Intimate, soft, breathy whisper",
+                                    proTip = "Great for secret-sharing or emotional close-up scenes."
+                                ),
                                 testTag = "mod_slider_breath",
                                 onValueChange = { onUpdateProfile(profile.copy(breathiness = it)) }
                             )
@@ -269,6 +357,14 @@ fun AdvancedModulationPanel(
                                 valueBadge = "${(profile.warmth * 100).toInt()}%",
                                 value = profile.warmth,
                                 range = 0f..1f,
+                                liveHint = if (profile.warmth > 0.55f) "Rich, warm cinema low-end" else "Lighter bass weight",
+                                guide = ControlGuideInfo(
+                                    title = "Chest Warmth (Low-Shelf)",
+                                    summary = "Boosts warm low frequencies so the dubbed voice sounds fuller and less thin/tinny.",
+                                    lowLabel = "Cleaner, lighter low-end",
+                                    highLabel = "Full, warm radio/cinema voice",
+                                    proTip = "Raising to 40%–65% helps TTS voices feel much more human."
+                                ),
                                 testTag = "mod_slider_warmth",
                                 onValueChange = { onUpdateProfile(profile.copy(warmth = it)) }
                             )
@@ -278,6 +374,14 @@ fun AdvancedModulationPanel(
                                 valueBadge = "${(profile.airPresence * 100).toInt()}%",
                                 value = profile.airPresence,
                                 range = 0f..1f,
+                                liveHint = if (profile.airPresence > 0.55f) "Crisp consonants over BGM" else "Softer high frequencies",
+                                guide = ControlGuideInfo(
+                                    title = "Air Clarity (High-Shelf)",
+                                    summary = "Boosts top-end brightness so words cut cleanly through loud background music.",
+                                    lowLabel = "Mellow, softer tone",
+                                    highLabel = "Bright, crisp studio clarity",
+                                    proTip = "Use 35%–60% when background music is loud."
+                                ),
                                 testTag = "mod_slider_air",
                                 onValueChange = { onUpdateProfile(profile.copy(airPresence = it)) }
                             )
@@ -287,6 +391,18 @@ fun AdvancedModulationPanel(
                                 valueBadge = "${(profile.expressionSwing * 100).toInt()}%",
                                 value = profile.expressionSwing,
                                 range = 0f..1.5f,
+                                liveHint = when {
+                                    profile.expressionSwing < 0.7f -> "Flat, even delivery"
+                                    profile.expressionSwing > 1.15f -> "Very expressive highs & lows"
+                                    else -> "Natural speech variation"
+                                },
+                                guide = ControlGuideInfo(
+                                    title = "Expression Swing (Dynamics)",
+                                    summary = "Widens or flattens how much the voice rises and falls across a sentence.",
+                                    lowLabel = "Flatter, calm newsreader tone",
+                                    highLabel = "Expressive, dramatic highs & lows",
+                                    proTip = "Raise slightly to stop long dubbed lines from sounding robotic."
+                                ),
                                 testTag = "mod_slider_swing",
                                 onValueChange = { onUpdateProfile(profile.copy(expressionSwing = it)) }
                             )
@@ -326,6 +442,8 @@ private fun ContinuousModSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     testTag: String,
+    liveHint: String? = null,
+    guide: ControlGuideInfo? = null,
     onValueChange: (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -334,11 +452,23 @@ private fun ContinuousModSlider(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (guide != null) {
+                    InteractiveControlHelpButton(
+                        guide = guide,
+                        testTag = "${testTag}_help"
+                    )
+                }
+            }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(8.dp)
@@ -351,6 +481,13 @@ private fun ContinuousModSlider(
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                 )
             }
+        }
+        if (!liveHint.isNullOrBlank()) {
+            Text(
+                text = liveHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+            )
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),

@@ -551,6 +551,21 @@ fun NavarasaEmotionPickerDialog(
     )
 }
 
+private data class QuickDubPreset(
+    val id: String,
+    val label: String,
+    val emotion: EmotionTag,
+    val pitch: Float,
+    val speed: Float
+)
+
+private val QUICK_DUB_PRESETS = listOf(
+    QuickDubPreset("natural", "Natural", EmotionTag.NEUTRAL, 1.00f, 1.00f),
+    QuickDubPreset("cinema", "Cinema", EmotionTag.DRAMATIC, 0.94f, 0.93f),
+    QuickDubPreset("energetic", "Energetic", EmotionTag.TRIUMPHANT, 1.06f, 1.08f),
+    QuickDubPreset("calm", "Calm", EmotionTag.SERENE, 0.96f, 0.91f)
+)
+
 @Composable
 fun BatchStudioMasterCard(
     totalCueCount: Int,
@@ -569,6 +584,7 @@ fun BatchStudioMasterCard(
     var batchPitch by remember { mutableFloatStateOf(1.0f) }
     var batchSpeed by remember { mutableFloatStateOf(1.0f) }
     var batchContour by remember { mutableStateOf(WordContourShape.S_CURVE) }
+    var activePresetId by remember { mutableStateOf<String?>(null) }
     var showEmotionDialog by remember { mutableStateOf(false) }
 
     Card(
@@ -583,38 +599,78 @@ fun BatchStudioMasterCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = StudioIcons.DoneAll,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                Icon(
+                    imageVector = StudioIcons.DoneAll,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Batch: Apply to All Lines ($totalCueCount)",
+                        style = MaterialTheme.typography.titleMedium
                     )
-                    Column {
-                        Text(
-                            text = "Batch Studio Controls (Apply to All $totalCueCount Cues)",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "Override voice, 54 emotions, pitch, speed & word curves across every cue. Offline mode auto re-bakes instantly; Gemini mode waits for Re-Render All to save quota.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Changes voice, 54 moods, pitch, speed or flow across every line at once.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                InteractiveControlHelpButton(
+                    guide = ControlGuideInfo(
+                        title = "What is Batch (Apply to All)?",
+                        summary = "Instead of editing every single line one by one inside Script, Batch applies your chosen voice, emotion, pitch, speed, or curve shape to all dialogue lines in one tap.",
+                        lowLabel = "Single Line: edit inside Script tab",
+                        highLabel = "All Lines: update whole video here",
+                        proTip = "In Offline mode changes re-bake automatically. In Gemini mode tap Bake All Lines when ready to save quota."
+                    ),
+                    testTag = "batch_help_button"
+                )
+            }
+
+            // 1-Tap Quick Mood Presets
+            Text(
+                text = "1-Tap Style Presets",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                QUICK_DUB_PRESETS.forEach { preset ->
+                    FilterChip(
+                        selected = activePresetId == preset.id,
+                        enabled = !isBusy && totalCueCount > 0,
+                        onClick = {
+                            activePresetId = preset.id
+                            batchEmotion = preset.emotion
+                            batchPitch = preset.pitch
+                            batchSpeed = preset.speed
+                            onApplyEmotionToAll(preset.emotion, true)
+                        },
+                        label = {
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        },
+                        modifier = Modifier.testTag("batch_preset_${preset.id}")
+                    )
                 }
             }
 
-            // 1. Batch Voice Cast (Tabbed Dropdown: Female / Male / Auto)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // 1. Speaker Voice (All Lines)
             VoicePersonaDropdownPicker(
                 selectedVoice = selectedGlobalVoice,
                 onSelectVoice = onSelectGlobalVoice,
-                label = "Voice Cast (Batch to All Cues)",
+                label = "Speaker Voice (All Lines)",
                 autoLabel = "Auto Match (Gender & Pitch)",
                 testTagPrefix = "batch_voice"
             )
@@ -631,31 +687,46 @@ fun BatchStudioMasterCard(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     if (selectedGlobalVoice == StudioVoicePersona.AUTO) {
-                        "Apply Auto Match to All Cues"
+                        "Use Auto Match on All Lines"
                     } else {
-                        "Apply ${selectedGlobalVoice.displayName} (${selectedGlobalVoice.gender.label}) to All Cues"
+                        "Use ${selectedGlobalVoice.displayName} on All Lines"
                     }
                 )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 2. Batch 54 Navarasa Emotions
+            // 2. Mood & Emotion (54 Styles)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Vocal Emotion (54 Navarasas)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "${batchEmotion.rasa.title}: ${batchEmotion.label}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            text = "Mood & Emotion (54 Navarasas)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "${batchEmotion.rasa.title}: ${batchEmotion.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    InteractiveControlHelpButton(
+                        guide = ControlGuideInfo(
+                            title = "Mood Only vs Mood + Tone",
+                            summary = "Mood Only tags the emotion label while keeping your custom pitch & speed untouched. Mood + Tone applies the emotion along with its recommended pitch, speed, energy, and word curve.",
+                            lowLabel = "Mood Only: keeps current sliders",
+                            highLabel = "Mood + Tone: full acting preset",
+                            proTip = "Use Mood + Tone first, then fine-tune Pitch or Speed if needed."
+                        ),
+                        testTag = "batch_emotion_help_button"
                     )
                 }
                 FilledTonalButton(
@@ -666,7 +737,7 @@ fun BatchStudioMasterCard(
                 ) {
                     Icon(StudioIcons.Psychology, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Pick 54 Emotions")
+                    Text("Choose Mood")
                 }
             }
             Row(
@@ -674,7 +745,10 @@ fun BatchStudioMasterCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 OutlinedButton(
-                    onClick = { onApplyEmotionToAll(batchEmotion, false) },
+                    onClick = {
+                        activePresetId = null
+                        onApplyEmotionToAll(batchEmotion, false)
+                    },
                     enabled = !isBusy && totalCueCount > 0,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -682,10 +756,13 @@ fun BatchStudioMasterCard(
                         .height(48.dp)
                         .testTag("batch_apply_emotion_only_button")
                 ) {
-                    Text("Set Emotion Only")
+                    Text("Mood Only")
                 }
                 FilledTonalButton(
-                    onClick = { onApplyEmotionToAll(batchEmotion, true) },
+                    onClick = {
+                        activePresetId = null
+                        onApplyEmotionToAll(batchEmotion, true)
+                    },
                     enabled = !isBusy && totalCueCount > 0,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -693,24 +770,36 @@ fun BatchStudioMasterCard(
                         .height(48.dp)
                         .testTag("batch_apply_emotion_button")
                 ) {
-                    Text("Apply Emotion + Tone")
+                    Text("Mood + Tone")
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 3. Batch Pitch & Speed to All Cues
+            // 3. Voice Pitch & Speed (All Lines)
             Column {
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Batch Vocal Pitch", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Voice Pitch (Low / High)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(String.format(Locale.US, "%.2fx", batchPitch), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
+                Text(
+                    text = when {
+                        batchPitch < 0.94f -> "Deeper, heavier tone across all lines"
+                        batchPitch > 1.06f -> "Higher, brighter tone across all lines"
+                        else -> "Natural pitch across all lines"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                )
                 Slider(
                     value = batchPitch,
-                    onValueChange = { batchPitch = it },
+                    onValueChange = {
+                        activePresetId = null
+                        batchPitch = it
+                    },
                     valueRange = 0.75f..1.35f,
                     modifier = Modifier.testTag("batch_pitch_slider")
                 )
@@ -720,12 +809,24 @@ fun BatchStudioMasterCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Batch Speaking Speed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Speaking Speed (Slow / Fast)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(String.format(Locale.US, "%.2fx", batchSpeed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                 }
+                Text(
+                    text = when {
+                        batchSpeed < 0.92f -> "Slower, dramatic pacing"
+                        batchSpeed > 1.08f -> "Faster pacing for tight lip-sync"
+                        else -> "Normal conversational pace"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                )
                 Slider(
                     value = batchSpeed,
-                    onValueChange = { batchSpeed = it },
+                    onValueChange = {
+                        activePresetId = null
+                        batchSpeed = it
+                    },
                     valueRange = 0.70f..1.45f,
                     modifier = Modifier.testTag("batch_speed_slider")
                 )
@@ -743,7 +844,7 @@ fun BatchStudioMasterCard(
                         .height(48.dp)
                         .testTag("batch_apply_pitch_button")
                 ) {
-                    Text("Pitch -> All")
+                    Text("Apply Pitch")
                 }
                 OutlinedButton(
                     onClick = { onApplySpeedToAll(batchSpeed) },
@@ -754,16 +855,38 @@ fun BatchStudioMasterCard(
                         .height(48.dp)
                         .testTag("batch_apply_speed_button")
                 ) {
-                    Text("Speed -> All")
+                    Text("Apply Speed")
                 }
             }
 
-            // 4. Batch Word Contour Curve Shape -> All Cues
-            Text(
-                text = "Word Ramp Contour (Batch to All Cues)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // 4. Voice Flow Style / Word Contour Curve (All Lines)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Voice Flow Style (Word Contour)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Selected: ${batchContour.label} — shapes how pitch rises & falls across words.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    )
+                }
+                InteractiveControlHelpButton(
+                    guide = ControlGuideInfo(
+                        title = "Voice Flow Style (Word Contour)",
+                        summary = "Applies a pitch melody curve across every word in a sentence so dialogue sounds expressive instead of robotic flat TTS.",
+                        lowLabel = "Flat: calm narration",
+                        highLabel = "S-Curve / Rise / Drop: cinematic acting",
+                        proTip = "You can still fine-tune individual words later in the Tone tab."
+                    ),
+                    testTag = "batch_contour_help_button"
+                )
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -792,7 +915,7 @@ fun BatchStudioMasterCard(
                         .height(48.dp)
                         .testTag("batch_apply_contour_button")
                 ) {
-                    Text("Curve -> All")
+                    Text("Apply Flow")
                 }
                 Button(
                     onClick = onReRenderAll,
@@ -805,7 +928,7 @@ fun BatchStudioMasterCard(
                 ) {
                     Icon(StudioIcons.AutoFixHigh, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Re-Render All")
+                    Text("Bake All Lines")
                 }
             }
         }
@@ -814,9 +937,10 @@ fun BatchStudioMasterCard(
     if (showEmotionDialog) {
         NavarasaEmotionPickerDialog(
             initialEmotion = batchEmotion,
-            title = "Batch Vocal Emotion (All Cues)",
+            title = "Choose Mood for All Lines",
             onDismiss = { showEmotionDialog = false },
             onSelectEmotion = { picked ->
+                activePresetId = null
                 batchEmotion = picked
                 showEmotionDialog = false
             }

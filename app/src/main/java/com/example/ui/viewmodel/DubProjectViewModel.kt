@@ -1149,7 +1149,7 @@ class DubProjectViewModel(
                 return@launch
             }
             _pipelineState.value = PipelineUiState.Working(
-                "Translating ${currentSegments.size} cues offline to ${targetLanguage.displayName} (ML Kit)...",
+                "Re-translating ${currentSegments.size} lines to ${targetLanguage.displayName} (Offline ML Kit)...",
                 25
             )
             val result = container.offlineTranslatorService.translateSegmentsOffline(
@@ -1159,7 +1159,7 @@ class DubProjectViewModel(
                 onProgress = { done, total ->
                     val pct = 25 + ((done.toFloat() / total.coerceAtLeast(1)) * 70).toInt()
                     _pipelineState.value = PipelineUiState.Working(
-                        "Translated $done/$total cues offline (ML Kit)...",
+                        "Re-translated $done/$total lines (${targetLanguage.displayName})...",
                         pct
                     )
                 }
@@ -1175,7 +1175,12 @@ class DubProjectViewModel(
                         )
                     )
                     _pipelineState.value = PipelineUiState.Idle
-                    _studioNotice.value = "Translated ${translated.size} cues offline to ${targetLanguage.displayName}!"
+                    val updatedCount = translated.zip(currentSegments).count { (n, o) -> n.dubbedText != o.dubbedText }
+                    _studioNotice.value = if (updatedCount > 0) {
+                        "Re-translated $updatedCount lines to ${targetLanguage.displayName}. Tap Bake to hear the updated voice!"
+                    } else {
+                        "Script synced for ${targetLanguage.displayName}. Tap Bake to preview voice."
+                    }
                 },
                 onFailure = { err ->
                     _pipelineState.value = PipelineUiState.Error(

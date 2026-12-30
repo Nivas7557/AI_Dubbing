@@ -166,6 +166,13 @@ fun AudioFxRackCard(
                     icon = StudioIcons.CleaningServices,
                     title = "Noise Reduction",
                     subtitle = "Rumble high-pass, soft gate & hiss dampener",
+                    guide = ControlGuideInfo(
+                        title = "Noise Reduction",
+                        summary = "Cleans out background hum, fan hiss, and low-end rumble during quiet pauses.",
+                        lowLabel = "Gentle cleanup keeping natural air",
+                        highLabel = "Stronger noise gate removing hiss",
+                        proTip = "Use 25%–45% for clean dialogue; too high can cut soft word endings."
+                    ),
                     enabled = settings.noiseReductionEnabled,
                     masterEnabled = settings.enabled,
                     switchTag = "fx_nr_switch",
@@ -191,6 +198,13 @@ fun AudioFxRackCard(
                     icon = StudioIcons.SurroundSound,
                     title = "Studio Reverb",
                     subtitle = "Schroeder multi-tap room acoustics",
+                    guide = ControlGuideInfo(
+                        title = "Studio Reverb",
+                        summary = "Places the dry dubbed voice into a natural room space so it matches the video scene.",
+                        lowLabel = "Small bedroom / tight indoor feel",
+                        highLabel = "Big hall / temple / outdoor space",
+                        proTip = "Keep Reverb Mix around 10%–22% for natural movie dialogue."
+                    ),
                     enabled = settings.reverbEnabled,
                     masterEnabled = settings.enabled,
                     switchTag = "fx_reverb_switch",
@@ -227,6 +241,13 @@ fun AudioFxRackCard(
                     icon = StudioIcons.Repeat,
                     title = "Echo / Delay",
                     subtitle = "Warm analog-damped feedback delay",
+                    guide = ControlGuideInfo(
+                        title = "Echo / Delay",
+                        summary = "Creates repeating sound reflections for dramatic flashbacks, inner thoughts, or mountain/cave scenes.",
+                        lowLabel = "Short slapback echo (tight space)",
+                        highLabel = "Long canyon/flashback repeats",
+                        proTip = "Keep Feedback below 45% so repeats fade smoothly."
+                    ),
                     enabled = settings.echoEnabled,
                     masterEnabled = settings.enabled,
                     switchTag = "fx_echo_switch",
@@ -307,6 +328,7 @@ private fun FxRackModule(
     masterEnabled: Boolean,
     switchTag: String,
     onToggle: (Boolean) -> Unit,
+    guide: ControlGuideInfo? = null,
     content: @Composable () -> Unit
 ) {
     Surface(
@@ -347,7 +369,7 @@ private fun FxRackModule(
                         },
                         modifier = Modifier.size(18.dp)
                     )
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(text = title, style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = subtitle,
@@ -355,6 +377,12 @@ private fun FxRackModule(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+                if (guide != null) {
+                    InteractiveControlHelpButton(
+                        guide = guide,
+                        testTag = "${switchTag}_help"
+                    )
                 }
                 Switch(
                     checked = enabled,

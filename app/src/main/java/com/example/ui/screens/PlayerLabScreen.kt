@@ -76,8 +76,12 @@ import com.example.ui.components.FrozenVideoPreviewDeck
 import com.example.ui.components.FullscreenVideoPreviewDialog
 import com.example.ui.components.MultiTrackTimelineCard
 import com.example.ui.components.NeuralEngineTuningCard
+import com.example.ui.components.ControlGuideInfo
+import com.example.ui.components.InteractiveControlHelpButton
 import com.example.ui.components.OpenSourceOfflineModelsCard
+import com.example.ui.components.QuickRetranslateCard
 import com.example.ui.components.QuotaLimitBannerCard
+import com.example.ui.components.StudioTabTipBanner
 import com.example.ui.components.WordPitchCurveEditorCard
 import com.example.ui.viewmodel.DubProjectViewModel
 import com.example.ui.viewmodel.PipelineUiState
@@ -86,11 +90,11 @@ private enum class StudioTab(
     val label: String,
     val icon: ImageVector
 ) {
-    CUES("Cues", StudioIcons.Subtitles),
-    MIXER("Timeline", StudioIcons.Tune),
-    FX("FX Rack", StudioIcons.GraphicEq),
-    PITCH("Pitch", StudioIcons.ShowChart),
-    BATCH("Batch", StudioIcons.LibraryAddCheck)
+    CUES("Script", StudioIcons.Subtitles),
+    MIXER("Timing", StudioIcons.Tune),
+    FX("Voice FX", StudioIcons.GraphicEq),
+    PITCH("Tone", StudioIcons.ShowChart),
+    BATCH("Presets", StudioIcons.LibraryAddCheck)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -124,6 +128,7 @@ fun PlayerLabScreen(
     val currentProject = project ?: return
     var activeTab by rememberSaveable { mutableStateOf(StudioTab.CUES) }
     var isPreviewFullscreen by rememberSaveable { mutableStateOf(false) }
+    var showInteractiveGuides by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(studioNotice) {
         val message = studioNotice ?: return@LaunchedEffect
@@ -234,6 +239,20 @@ fun PlayerLabScreen(
                         Text("Export", style = MaterialTheme.typography.labelMedium)
                     }
                     IconButton(
+                        onClick = { showInteractiveGuides = !showInteractiveGuides },
+                        modifier = Modifier.testTag("studio_guides_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = StudioIcons.HelpOutline,
+                            contentDescription = if (showInteractiveGuides) "Hide control guides" else "Show interactive control guides",
+                            tint = if (showInteractiveGuides) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("player_settings_button")
                     ) {
@@ -311,10 +330,11 @@ fun PlayerLabScreen(
                     )
 
                     // Slim inline status banners (only shown when active)
-                    if (exportState != null) {
+                    val currentExport = exportState
+                    if (currentExport != null) {
                         Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                             ExportStatusBanner(
-                                state = exportState!!,
+                                state = currentExport,
                                 onShareUri = { uri ->
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "video/mp4"
@@ -433,11 +453,60 @@ fun PlayerLabScreen(
                     ) {
                         when (tab) {
                             StudioTab.CUES -> {
+                                item {
+                                    StudioTabTipBanner(
+                                        icon = StudioIcons.Subtitles,
+                                        title = "Edit & Re-Translate Dialogue",
+                                        tip = "Tap any line to jump the video there, edit words, or re-translate all lines below.",
+                                        forceExpanded = showInteractiveGuides,
+                                        guides = listOf(
+                                            ControlGuideInfo(
+                                                title = "Re-Translate",
+                                                summary = "Translates all spoken lines offline using ML Kit, cleans punctuation, and recalculates syllable timing.",
+                                                lowLabel = "Text only (instant, 0 quota)",
+                                                highLabel = "Tap Bake Voice to hear audio",
+                                                proTip = "Fix any rough spoken word in the line first for much better translation."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "Bake Voice",
+                                                summary = "Rebuilds the dubbed voice audio track using your latest script, pitch, speed, and mood edits.",
+                                                lowLabel = "Skipped until you tap Bake",
+                                                highLabel = "Generates playable dubbed audio",
+                                                proTip = "Bake once after editing several lines to save time."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "ADR Guide",
+                                                summary = "Record your own voice line as a timing & emotion reference guide directly inside a dialogue cue.",
+                                                lowLabel = "Optional reference",
+                                                highLabel = "Helps match acting & pauses",
+                                                proTip = "Tap Record on a cue card while watching the video lip movement."
+                                            )
+                                        )
+                                    )
+                                }
                                 if (segments.isEmpty()) {
                                     item {
-                                        EmptyTabNotice("No dialogue cues yet. Run Gemini analysis from the Dub Console first.")
+                                        EmptyTabNotice("No dialogue lines yet. Open Dub Console to detect or transcribe speech first.")
                                     }
                                 } else {
+                                    item {
+                                        QuickRetranslateCard(
+                                            sourceLanguage = currentProject.sourceLanguage,
+                                            currentTargetCode = currentProject.targetLanguageCode,
+                                            lineCount = segments.size,
+                                            isBusy = pipelineState is PipelineUiState.Working,
+                                            showBakeButton = currentProject.colabResultVideoPath == null,
+                                            onRetranslate = { targetLang ->
+                                                viewModel.translateCuesOffline(
+                                                    sourceLangCode = currentProject.sourceLanguage,
+                                                    targetLanguage = targetLang
+                                                )
+                                            },
+                                            onBakeVoice = {
+                                                viewModel.saveAndApplyModulation(modulation, reRenderWav = true)
+                                            }
+                                        )
+                                    }
                                     items(segments, key = { it.id }) { segment ->
                                         val active = playbackState.currentPositionMs in segment.startMs..segment.endMs
                                         DialogueCueCard(
@@ -455,6 +524,44 @@ fun PlayerLabScreen(
                             }
 
                             StudioTab.MIXER -> {
+                                item {
+                                    StudioTabTipBanner(
+                                        icon = StudioIcons.Tune,
+                                        title = "Timeline & Volume Balance",
+                                        tip = "Slide dialogue clips to match lips and balance voice vs background music.",
+                                        forceExpanded = showInteractiveGuides,
+                                        guides = listOf(
+                                            ControlGuideInfo(
+                                                title = "Multitrack Timeline",
+                                                summary = "Drag dialogue blocks left/right to align with lip movement, and use Mute/Solo (M/S) to isolate music or voice.",
+                                                lowLabel = "Left: line speaks earlier",
+                                                highLabel = "Right: line speaks later",
+                                                proTip = "Pinch or zoom on the timeline for tighter lip-sync nudging."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "Lip-Sync Delay",
+                                                summary = "Shifts the entire dubbed audio track slightly earlier or later relative to video lips.",
+                                                lowLabel = "-ms: dubbed voice plays earlier",
+                                                highLabel = "+ms: dubbed voice plays later",
+                                                proTip = "Start around ±40 ms to ±120 ms when mouth opens just before/after sound."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "BGM Level",
+                                                summary = "Controls how loud the clean background music plays underneath the dubbed dialogue.",
+                                                lowLabel = "0%: voice only (dry)",
+                                                highLabel = "100%: loud music bed",
+                                                proTip = "25%–40% keeps dialogue crystal clear on phone speakers."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "Voice Controls",
+                                                summary = "Continuous sliders for pitch, speed, emotion intensity, formant throat depth, vibrato, and warmth.",
+                                                lowLabel = "Subtle natural adjustment",
+                                                highLabel = "Strong character voice change",
+                                                proTip = "Tap ? on any slider to see what it changes."
+                                            )
+                                        )
+                                    )
+                                }
                                 item {
                                     MultiTrackTimelineCard(
                                         durationMs = currentProject.durationMs.coerceAtLeast(playbackState.durationMs),
@@ -493,7 +600,7 @@ fun PlayerLabScreen(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    text = "Live Voice & Clean BGM Mixer",
+                                                    text = "Quick Voice & Music Mix",
                                                     style = MaterialTheme.typography.titleMedium
                                                 )
                                                 FilledTonalButton(
@@ -513,31 +620,75 @@ fun PlayerLabScreen(
                                                 }
                                             }
                                             ModulationSliderRow(
-                                                label = "Clean BGM Level (No Original Voice)",
+                                                label = "Background Music Level",
                                                 valueLabel = "${(modulation.bgmBalance * 100).toInt()}%",
                                                 value = modulation.bgmBalance,
                                                 range = 0f..1f,
+                                                liveHint = when {
+                                                    modulation.bgmBalance < 0.15f -> "Mostly voice, very quiet music"
+                                                    modulation.bgmBalance > 0.60f -> "Loud music bed (dialogue may soften)"
+                                                    else -> "Balanced movie voice & music mix"
+                                                },
+                                                guide = ControlGuideInfo(
+                                                    title = "Background Music Level",
+                                                    summary = "Adjusts the separated background music stem volume behind your dubbed voice.",
+                                                    lowLabel = "Quiet/no background music",
+                                                    highLabel = "Strong background music",
+                                                    proTip = "30%–40% works well for clear cinema dubbing."
+                                                ),
                                                 onValueChange = viewModel::updateBgmBalance
                                             )
                                             ModulationSliderRow(
-                                                label = "Live Vocal Pitch",
+                                                label = "Voice Pitch (Low / High)",
                                                 valueLabel = "${String.format("%.2f", modulation.pitchShift)}x",
                                                 value = modulation.pitchShift,
                                                 range = 0.75f..1.35f,
+                                                liveHint = when {
+                                                    modulation.pitchShift < 0.94f -> "Lower, deeper voice"
+                                                    modulation.pitchShift > 1.06f -> "Higher, sharper voice"
+                                                    else -> "Original speaker pitch"
+                                                },
+                                                guide = ControlGuideInfo(
+                                                    title = "Live Voice Pitch",
+                                                    summary = "Shifts the dubbed voice pitch deeper or higher in real time during playback.",
+                                                    lowLabel = "0.75x: deep bass voice",
+                                                    highLabel = "1.35x: bright higher voice",
+                                                    proTip = "Tap Bake after adjusting to lock this into exported MP4."
+                                                ),
                                                 onValueChange = viewModel::updatePitchShift
                                             )
                                             ModulationSliderRow(
-                                                label = "Throat Depth (Bass Resonance)",
+                                                label = "Voice Depth (Bass / Throat)",
                                                 valueLabel = "${(modulation.throatDepth * 100).toInt()}%",
                                                 value = modulation.throatDepth,
                                                 range = 0f..1f,
+                                                liveHint = if (modulation.throatDepth > 0.25f) "Adds fuller chest/bass weight" else "Natural light resonance",
+                                                guide = ControlGuideInfo(
+                                                    title = "Voice Depth (Bass / Throat)",
+                                                    summary = "Adds rich chest/throat bass resonance so the dubbed voice sounds heavier and fuller.",
+                                                    lowLabel = "Clean & lighter voice",
+                                                    highLabel = "Deep, booming trailer weight",
+                                                    proTip = "Try 15%–35% to remove thin metallic TTS sound."
+                                                ),
                                                 onValueChange = viewModel::updateThroatDepth
                                             )
                                             ModulationSliderRow(
-                                                label = "Lip-Sync Timing Offset",
+                                                label = "Lip-Sync Delay",
                                                 valueLabel = "${if (modulation.lipOffsetMs >= 0) "+" else ""}${modulation.lipOffsetMs} ms",
                                                 value = modulation.lipOffsetMs.toFloat(),
                                                 range = -300f..300f,
+                                                liveHint = when {
+                                                    modulation.lipOffsetMs < -10 -> "Voice plays ${-modulation.lipOffsetMs} ms earlier than video"
+                                                    modulation.lipOffsetMs > 10 -> "Voice plays ${modulation.lipOffsetMs} ms later than video"
+                                                    else -> "Aligned directly with original timing"
+                                                },
+                                                guide = ControlGuideInfo(
+                                                    title = "Lip-Sync Delay",
+                                                    summary = "Nudges the entire dubbed voice track earlier or later to match lip opening.",
+                                                    lowLabel = "Negative (-ms): plays earlier",
+                                                    highLabel = "Positive (+ms): plays later",
+                                                    proTip = "Adjust while watching a close-up talking shot."
+                                                ),
                                                 onValueChange = { viewModel.updateLipOffsetMs(it.toInt()) }
                                             )
                                         }
@@ -547,8 +698,8 @@ fun PlayerLabScreen(
                                     AdvancedModulationPanel(
                                         profile = modulationProfile,
                                         onUpdateProfile = viewModel::updateModulationProfile,
-                                        title = "Advanced Voice Modulation",
-                                        subtitle = "Continuous pitch (st), speed, mood, energy, formant & vibrato",
+                                        title = "Advanced Voice Modulation (Continuous)",
+                                        subtitle = "Pitch, speed, mood, energy, formant, vibrato & warmth — tap ? on any slider",
                                         initiallyExpanded = true,
                                         isBusy = pipelineState is PipelineUiState.Working,
                                         applyButtonLabel = "Re-Bake with Modulation",
@@ -569,6 +720,37 @@ fun PlayerLabScreen(
 
                             StudioTab.FX -> {
                                 item {
+                                    StudioTabTipBanner(
+                                        icon = StudioIcons.GraphicEq,
+                                        title = "Sound Quality & Voice Effects",
+                                        tip = "Add studio polish like noise cleanup, room reverb, or dramatic echo.",
+                                        forceExpanded = showInteractiveGuides,
+                                        guides = listOf(
+                                            ControlGuideInfo(
+                                                title = "Noise Reduction",
+                                                summary = "Removes low rumble and background hiss between words.",
+                                                lowLabel = "Gentle natural air",
+                                                highLabel = "Aggressive hiss gate",
+                                                proTip = "Turn off if your voice already sounds clean."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "Studio Reverb",
+                                                summary = "Simulates room reflections so the voice sits naturally in the video scene.",
+                                                lowLabel = "Small dry room",
+                                                highLabel = "Large hall / outdoor echo",
+                                                proTip = "10%–20% mix adds instant cinema realism."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "Echo / Delay",
+                                                summary = "Adds repeating echo tails for flashbacks, dreams, or dramatic lines.",
+                                                lowLabel = "Short slapback echo",
+                                                highLabel = "Long canyon repeat",
+                                                proTip = "Tap ? on any module card for details."
+                                            )
+                                        )
+                                    )
+                                }
+                                item {
                                     AudioFxRackCard(
                                         settings = audioFxRack,
                                         isColabMode = currentProject.engineMode == DubEngineMode.COLAB_GPU_PRO.name,
@@ -581,9 +763,33 @@ fun PlayerLabScreen(
                             }
 
                             StudioTab.PITCH -> {
+                                item {
+                                    StudioTabTipBanner(
+                                        icon = StudioIcons.ShowChart,
+                                        title = "Word-by-Word Tone Curve",
+                                        tip = "Drag points up or down to make specific words sound more expressive.",
+                                        forceExpanded = showInteractiveGuides,
+                                        guides = listOf(
+                                            ControlGuideInfo(
+                                                title = "Drag Curve Dots",
+                                                summary = "Each dot represents a spoken word inside the selected line. Drag up for emphasis/higher pitch or down for calm/lower pitch.",
+                                                lowLabel = "Lower pitch (calm / serious)",
+                                                highLabel = "Higher pitch (excited / question)",
+                                                proTip = "Raise the final word slightly for questions (?)."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "Save & Re-Render",
+                                                summary = "Applies your custom word pitch melody into the baked audio track.",
+                                                lowLabel = "Save Only: store curve",
+                                                highLabel = "Save & Bake: hear immediately",
+                                                proTip = "Tap Play to watch the live word highlight while adjusting."
+                                            )
+                                        )
+                                    )
+                                }
                                 if (segments.isEmpty()) {
                                     item {
-                                        EmptyTabNotice("Generate dialogue cues first to sculpt word-by-word pitch curves.")
+                                        EmptyTabNotice("Generate dialogue lines first to shape word-by-word tone.")
                                     }
                                 } else {
                                     item {
@@ -609,6 +815,37 @@ fun PlayerLabScreen(
                             }
 
                             StudioTab.BATCH -> {
+                                item {
+                                    StudioTabTipBanner(
+                                        icon = StudioIcons.LibraryAddCheck,
+                                        title = "Batch Presets (All Lines)",
+                                        tip = "Apply voice, 54 moods, pitch, speed or contour curve across every dialogue line at once.",
+                                        forceExpanded = showInteractiveGuides,
+                                        guides = listOf(
+                                            ControlGuideInfo(
+                                                title = "1-Tap Style Presets",
+                                                summary = "Sets mood, pitch, and speed together for the whole video in a single tap (Natural, Cinema, Energetic, Calm).",
+                                                lowLabel = "Natural / Calm",
+                                                highLabel = "Cinema / Energetic",
+                                                proTip = "Great starting point before tweaking individual lines."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "Mood Only vs Mood+Tone",
+                                                summary = "Mood Only keeps your custom pitch & speed sliders. Mood + Tone applies the emotion with matching pitch, energy, speed & curve.",
+                                                lowLabel = "Mood Only: tag only",
+                                                highLabel = "Mood + Tone: full style",
+                                                proTip = "Pick from 54 Navarasa shades using Choose Mood."
+                                            ),
+                                            ControlGuideInfo(
+                                                title = "Voice Flow Style",
+                                                summary = "Changes the word-to-word pitch melody shape (S-Curve, Rise, Drop, Flat) across every dialogue line.",
+                                                lowLabel = "Flat: narration",
+                                                highLabel = "S-Curve: cinematic acting",
+                                                proTip = "Tap Apply Flow after selecting a shape chip."
+                                            )
+                                        )
+                                    )
+                                }
                                 if (segments.isNotEmpty()) {
                                     item {
                                         BatchStudioMasterCard(
@@ -702,15 +939,41 @@ private fun ModulationSliderRow(
     valueLabel: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    liveHint: String? = null,
+    guide: ControlGuideInfo? = null,
     onValueChange: (Float) -> Unit
 ) {
     Column {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (guide != null) {
+                    InteractiveControlHelpButton(
+                        guide = guide,
+                        testTag = "mixer_help_${label.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"
+                    )
+                }
+            }
             Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        if (!liveHint.isNullOrBlank()) {
+            Text(
+                text = liveHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+            )
         }
         Slider(
             value = value,
