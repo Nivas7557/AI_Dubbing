@@ -267,10 +267,18 @@ fun MainSettingsScreen(
                             }
 
                             item {
+                                val activeSttName = allModelSpecs.firstOrNull {
+                                    it.id == modelsState.activeSttModelId
+                                }?.name
+                                val activeVoiceName = allModelSpecs.firstOrNull {
+                                    it.id == modelsState.activeModelId
+                                }?.name ?: "VoxDub Minor Offline Engine"
                                 OfflinePipelineOverviewCard(
                                     installedTranslateCount = downloadedTranslateLangs.size,
                                     installedOnnxCount = installedOnnxCount,
-                                    installedWhisperCount = installedWhisperCount
+                                    installedWhisperCount = installedWhisperCount,
+                                    activeSttName = activeSttName,
+                                    activeVoiceName = activeVoiceName
                                 )
                             }
 
@@ -385,10 +393,15 @@ fun MainSettingsScreen(
                                 key = { it.id }
                             ) { spec ->
                                 val state = modelsState.states[spec.id] ?: ModelDownloadState.NotInstalled
+                                val isStageActive = if (spec.stage == OfflineModelStage.STT_BRAIN) {
+                                    modelsState.activeSttModelId == spec.id
+                                } else {
+                                    modelsState.activeModelId == spec.id
+                                }
                                 OfflineModelDownloadCard(
                                     spec = spec,
                                     state = state,
-                                    isActive = modelsState.activeModelId == spec.id,
+                                    isActive = isStageActive,
                                     onDownload = {
                                         viewModel.downloadCatalogModel(spec) { msg ->
                                             scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -402,8 +415,13 @@ fun MainSettingsScreen(
                                     },
                                     onCancel = { viewModel.cancelModelDownload(spec.id) },
                                     onActivate = {
-                                        viewModel.selectActiveOfflineModel(spec.id)
-                                        scope.launch { snackbarHostState.showSnackbar("${spec.name} set as active offline model.") }
+                                        if (spec.stage == OfflineModelStage.STT_BRAIN) {
+                                            viewModel.selectActiveSttModel(spec.id)
+                                            scope.launch { snackbarHostState.showSnackbar("${spec.name} is now Active for Speech-to-Text.") }
+                                        } else {
+                                            viewModel.selectActiveOfflineModel(spec.id)
+                                            scope.launch { snackbarHostState.showSnackbar("${spec.name} is now Active for Voice Synthesis.") }
+                                        }
                                     },
                                     onDelete = {
                                         viewModel.deleteOfflineModel(spec.id)

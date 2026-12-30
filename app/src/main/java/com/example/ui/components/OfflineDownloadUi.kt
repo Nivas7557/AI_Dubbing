@@ -421,34 +421,61 @@ fun OfflineModelDownloadCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        val canActivateAsTts = spec.stage == OfflineModelStage.TTS_VOICE ||
+                        val canActivate = spec.stage == OfflineModelStage.TTS_VOICE ||
+                            spec.stage == OfflineModelStage.STT_BRAIN ||
                             spec.kind == OfflineModelKind.CUSTOM_ENGINE
-                        FilledTonalButton(
-                            onClick = onActivate,
-                            enabled = canActivateAsTts && !isActive,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("activate_model_${spec.id}")
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = when {
-                                    spec.stage == OfflineModelStage.STT_BRAIN ->
-                                        "Ready • Live STT (${OfflineModelManager.formatBytes(state.sizeBytes)})"
-                                    !canActivateAsTts ->
-                                        "Saved (${OfflineModelManager.formatBytes(state.sizeBytes)})"
-                                    isActive ->
-                                        "Active (${OfflineModelManager.formatBytes(state.sizeBytes)})"
-                                    else ->
-                                        "Activate (${OfflineModelManager.formatBytes(state.sizeBytes)})"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        val sizeText = OfflineModelManager.formatBytes(state.sizeBytes)
+
+                        if (isActive) {
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("active_model_${spec.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Active Mode • $sizeText",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onActivate,
+                                enabled = canActivate,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("activate_model_${spec.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (canActivate) {
+                                        "Activate • $sizeText"
+                                    } else {
+                                        "Saved • $sizeText"
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
+
                         IconButton(
                             onClick = onDelete,
                             modifier = Modifier.testTag("delete_model_${spec.id}")

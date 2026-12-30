@@ -120,6 +120,7 @@ data class OfflineModelsUiState(
     val customModels: List<OfflineModelSpec> = emptyList(),
     val states: Map<String, ModelDownloadState> = emptyMap(),
     val activeModelId: String = OfflineModelCatalog.BUILT_IN_MINOR_ID,
+    val activeSttModelId: String? = null,
     val totalDiskBytes: Long = 0L
 )
 
@@ -347,6 +348,8 @@ class OfflineModelManager(private val context: Context) {
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
 
+    private val prefs = context.getSharedPreferences("voxdub_offline_model_prefs", Context.MODE_PRIVATE)
+
     private val _uiState = MutableStateFlow(OfflineModelsUiState())
     val uiState: StateFlow<OfflineModelsUiState> = _uiState.asStateFlow()
 
@@ -422,23 +425,47 @@ class OfflineModelManager(private val context: Context) {
             ?: _uiState.value.activeModelId.takeIf { id -> allSpecs.any { it.id == id } }
             ?: OfflineModelCatalog.BUILT_IN_MINOR_ID
 
+        val installedWhisperIds = listOf("whisper_small_onnx", "whisper_base_onnx", "whisper_tiny_onnx")
+            .filter { stateMap[it] is ModelDownloadState.Installed }
+        val savedSttId = prefs.getString("active_stt_model_id", null)
+        val resolvedActiveStt = listOfNotNull(
+            _uiState.value.activeSttModelId,
+            savedSttId
+        ).firstOrNull { it in installedWhisperIds } ?: installedWhisperIds.firstOrNull()
+
+        if (resolvedActiveStt != savedSttId) {
+            prefs.edit().putString("active_stt_model_id", resolvedActiveStt).apply()
+        }
+
         _uiState.value = OfflineModelsUiState(
             catalog = OfflineModelCatalog.entries,
             customModels = customList,
             states = stateMap,
             activeModelId = resolvedActive,
+            activeSttModelId = resolvedActiveStt,
             totalDiskBytes = totalBytes
         )
     }
 
-    // Sets the preferred offline model ID in memory (caller also persists to DataStore).
+    // Sets the preferred offline voice/TTS model ID in memory (caller also persists to DataStore).
     fun setActiveModel(modelId: String) {
         _uiState.update { it.copy(activeModelId = modelId) }
     }
 
-    // Returns the best installed full Whisper STT bundle (small -> base -> tiny) so TTS & STT work together.
+    // Explicitly sets the active Whisper STT model ID and persists it in SharedPreferences.
+    fun setActiveSttModel(modelId: String?) {
+        prefs.edit().putString("active_stt_model_id", modelId).apply()
+        _uiState.update { it.copy(activeSttModelId = modelId) }
+    }
+
+    // Returns the user-selected (or best installed) full Whisper STT bundle so TTS & STT work together.
     fun getInstalledWhisperBundle(): Pair<OfflineModelSpec, Triple<File, File, File>>? {
-        val preferenceOrder = listOf("whisper_small_onnx", "whisper_base_onnx", "whisper_tiny_onnx")
+        val defaultOrder = listOf("whisper_small_onnx", "whisper_base_onnx", "whisper_tiny_onnx")
+        val selected = _uiState.value.activeSttModelId ?: prefs.getString("active_stt_model_id", null)
+        val preferenceOrder = buildList {
+            if (selected != null && selected in defaultOrder) add(selected)
+            defaultOrder.forEach { if (it !in this) add(it) }
+        }
         for (id in preferenceOrder) {
             val spec = OfflineModelCatalog.entries.firstOrNull { it.id == id } ?: continue
             val decName = spec.decoderFileName ?: continue
@@ -814,6 +841,9 @@ class OfflineModelManager(private val context: Context) {
             OfflineModelCatalog.BUILT_IN_MINOR_ID
         } else {
             _uiState.value.activeModelId
+        }
+        if (_uiState.value.activeSttModelId == modelId) {
+            setActiveSttModel(null)
         }
         refreshInventory(preferredActiveId = nextActive)
     }

@@ -241,17 +241,16 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun selectActiveSttModel(modelId: String) {
+        container.offlineModelManager.setActiveSttModel(modelId)
+    }
+
     fun downloadCatalogModel(spec: OfflineModelSpec, onResult: (String) -> Unit) {
         val job = viewModelScope.launch {
             val res = container.offlineModelManager.downloadCatalogModel(spec)
             res.fold(
                 onSuccess = {
-                    if (spec.stage == com.example.data.models.OfflineModelStage.TTS_VOICE) {
-                        selectActiveOfflineModel(spec.id)
-                        onResult("${spec.name} downloaded & active offline!")
-                    } else {
-                        onResult("${spec.name} saved offline (${spec.tierLabel} ${spec.stage.badge}).")
-                    }
+                    onResult("${spec.name} downloaded! Tap 'Activate' to use it.")
                 },
                 onFailure = { err ->
                     if (err !is kotlinx.coroutines.CancellationException) {
@@ -284,8 +283,7 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
             val res = container.offlineModelManager.downloadCustomEngine(name, url)
             res.fold(
                 onSuccess = { spec ->
-                    selectActiveOfflineModel(spec.id)
-                    onResult("Saved custom engine: ${spec.name}")
+                    onResult("Downloaded ${spec.name}. Tap 'Activate' to switch to it.")
                 },
                 onFailure = { err ->
                     if (err !is kotlinx.coroutines.CancellationException) {
@@ -301,8 +299,7 @@ class StudioViewModel(private val container: AppContainer) : ViewModel() {
             val res = container.offlineModelManager.importLocalCustomModel(uri)
             res.fold(
                 onSuccess = { spec ->
-                    selectActiveOfflineModel(spec.id)
-                    onResult("Imported offline model: ${spec.name}")
+                    onResult("Imported ${spec.name}. Tap 'Activate' to use it.")
                 },
                 onFailure = { err ->
                     onResult(err.localizedMessage ?: "Could not import model file.")

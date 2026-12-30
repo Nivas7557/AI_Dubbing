@@ -50,7 +50,9 @@ import java.util.Locale
 fun OfflinePipelineOverviewCard(
     installedTranslateCount: Int,
     installedOnnxCount: Int,
-    installedWhisperCount: Int = 0
+    installedWhisperCount: Int = 0,
+    activeSttName: String? = null,
+    activeVoiceName: String? = null
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -63,37 +65,37 @@ fun OfflinePipelineOverviewCard(
             modifier = Modifier.padding(14.dp)
         ) {
             Text(
-                text = "Offline AI Dubbing Pipeline",
+                text = "Active Offline Models",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "All 3 offline stages run 100% free & on-device on your phone:",
+                text = "Tap 'Activate' on any downloaded model below to switch:",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             PipelineStageRow("1. Audio Extract", "MediaCodec PCM + bursts", "LIVE", isLive = true)
             PipelineStageRow(
                 "2. Audio -> Text (STT)",
-                if (installedWhisperCount > 0) {
+                activeSttName ?: if (installedWhisperCount > 0) {
                     "Whisper ONNX ($installedWhisperCount ready)"
                 } else {
-                    "Whisper Tiny/Base/Small ONNX"
+                    "None active (download Whisper)"
                 },
-                "LIVE",
-                isLive = true
+                if (activeSttName != null) "ACTIVE" else "IDLE",
+                isLive = activeSttName != null
             )
             PipelineStageRow(
                 "3. Offline Translate",
                 "ML Kit packs ($installedTranslateCount ready)",
-                "LIVE",
-                isLive = true
+                if (installedTranslateCount > 0) "READY" else "NONE",
+                isLive = installedTranslateCount > 0
             )
             PipelineStageRow(
                 "4. Voice Rebuild (TTS)",
-                "Minor DSP + $installedOnnxCount ONNX",
-                "LIVE",
+                activeVoiceName ?: "Minor DSP + $installedOnnxCount ONNX",
+                "ACTIVE",
                 isLive = true
             )
         }

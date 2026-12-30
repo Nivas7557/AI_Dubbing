@@ -197,7 +197,10 @@ suspend fun verifyAppCheckBeforeAiCall(context: Context) {
         )
     } else {
         throw AppCheckSetupException(
-            message = "App Check verification failed on project '$projectId': $rawReason",
+            message = "App Check verification failed on project '$projectId' ($rawReason). " +
+                "Verify that package '${appContext.packageName}' and this APK's release keystore SHA-256 " +
+                "are registered in Firebase Console ($projectId -> App Check / reCAPTCHA Enterprise), " +
+                "or switch to Free Offline / Colab GPU mode.",
             firebaseProjectId = projectId,
             cause = error
         )
