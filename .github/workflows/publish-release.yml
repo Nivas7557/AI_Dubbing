@@ -1034,7 +1034,17 @@ jobs:
                       if (rel != null) {
                           rel.signingConfig = officialCfg
                       }
-                      println("[OfficialSigning] Release signing switched to official keystore (alias=${keyAlias})")
+                      def rawVc = System.getenv('APP_VERSION_CODE') ?: (p.hasProperty('appVersionCode') ? p.property('appVersionCode') : null)
+                      if (rawVc != null) {
+                          try {
+                              dsl.defaultConfig.versionCode = Integer.parseInt(rawVc.toString())
+                          } catch (Exception ignored) {}
+                      }
+                      def rawVn = System.getenv('APP_VERSION_NAME') ?: (p.hasProperty('appVersionName') ? p.property('appVersionName') : null)
+                      if (rawVn != null) {
+                          dsl.defaultConfig.versionName = rawVn.toString()
+                      }
+                      println("[OfficialSigning] Release signing switched to official keystore (alias=${keyAlias}, versionCode=${dsl.defaultConfig.versionCode}, versionName=${dsl.defaultConfig.versionName})")
                   }
               }
           }

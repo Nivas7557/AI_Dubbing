@@ -302,7 +302,10 @@ class OfflineChunkedTtsEngine(
                     }
                 }
                 cont.invokeOnCancellation {
-                    runCatching { engineRef?.stop(); engineRef?.shutdown() }
+                    runCatching {
+                        engineRef.stop()
+                        engineRef.shutdown()
+                    }
                 }
             }
         } ?: return null

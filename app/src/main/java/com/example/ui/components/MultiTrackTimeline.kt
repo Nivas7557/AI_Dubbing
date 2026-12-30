@@ -96,6 +96,7 @@ fun MultiTrackTimelineCard(
     onResetMix: () -> Unit,
     onCueClick: (DialogueSegmentEntity) -> Unit,
     waveforms: VideoMetadataInspector.TimelineWaveforms = VideoMetadataInspector.TimelineWaveforms(),
+    isPlaying: Boolean = false,
     onUpdateSegmentTiming: ((Long, Long, Long) -> Unit)? = null,
     onUpdateSegmentPitch: ((Long, Float) -> Unit)? = null,
     onUpdateSegmentSpeed: ((Long, Float) -> Unit)? = null,
@@ -107,6 +108,7 @@ fun MultiTrackTimelineCard(
     )
     var zoomFactor by remember { mutableFloatStateOf(1f) }
     var snapEnabled by remember { mutableStateOf(true) }
+    var showTranscript by remember { mutableStateOf(true) }
     var expandedTrackKey by remember { mutableStateOf<String?>(null) }
     var selectedSegmentId by remember { mutableStateOf<Long?>(null) }
     var liveGestureLabel by remember { mutableStateOf<String?>(null) }
@@ -118,6 +120,12 @@ fun MultiTrackTimelineCard(
         zoomFactor >= 4f -> frameMs
         else -> 100L
     }
+
+    val palette = listOf(
+        MaterialTheme.colorScheme.primary,
+        MaterialTheme.colorScheme.secondary,
+        MaterialTheme.colorScheme.tertiary
+    )
 
     val speakerTracks = remember(segments) {
         segments.groupBy { it.speakerId.ifBlank { "Speaker 1" } }
@@ -131,6 +139,10 @@ fun MultiTrackTimelineCard(
             }
     }
 
+    val speakerColorMap = remember(speakerTracks) {
+        speakerTracks.associate { it.speakerId to palette[it.colorSlot % palette.size] }
+    }
+
     val selectedCue = remember(segments, selectedSegmentId) {
         segments.firstOrNull { it.id == selectedSegmentId }
     }
@@ -138,12 +150,6 @@ fun MultiTrackTimelineCard(
     val hasMixChanges = mixState.mutedTracks.isNotEmpty() ||
         mixState.soloTracks.isNotEmpty() ||
         mixState.trackVolumes.isNotEmpty()
-
-    val palette = listOf(
-        MaterialTheme.colorScheme.primary,
-        MaterialTheme.colorScheme.secondary,
-        MaterialTheme.colorScheme.tertiary
-    )
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -285,6 +291,35 @@ fun MultiTrackTimelineCard(
                         fontWeight = if (snapEnabled) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (snapEnabled) {
                             MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                    )
+                }
+                Surface(
+                    color = if (showTranscript) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (showTranscript) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showTranscript = !showTranscript }
+                        .testTag("timeline_transcript_toggle")
+                ) {
+                    Text(
+                        text = if (showTranscript) "Transcript ON" else "Transcript OFF",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (showTranscript) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (showTranscript) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -636,6 +671,24 @@ fun MultiTrackTimelineCard(
                     onOpenCurveEditor = onOpenCurveEditor,
                     onClose = { selectedSegmentId = null }
                 )
+            }
+
+            // Real-time Synchronized Transcript with live spoken-word karaoke highlighting
+            if (segments.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = showTranscript,
+                    enter = fadeIn(spring()) + expandVertically(spring()),
+                    exit = fadeOut(spring()) + shrinkVertically(spring())
+                ) {
+                    SynchronizedTranscriptCard(
+                        segments = segments,
+                        currentPositionMs = currentPositionMs,
+                        isPlaying = isPlaying,
+                        onSeekTo = onSeekTo,
+                        speakerColorMap = speakerColorMap,
+                        initialExpanded = false
+                    )
+                }
             }
 
             if (speakerTracks.isEmpty()) {

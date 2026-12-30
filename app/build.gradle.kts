@@ -14,13 +14,22 @@ android {
 
     defaultConfig {
         applicationId = "shree.audio.aidubbing"
-    minSdk = 24
-    targetSdk = 37
-    val ciBuildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull()
-        ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        ?: 1
-    versionCode = ciBuildNumber
-    versionName = "0.0.$ciBuildNumber"
+        minSdk = 24
+        targetSdk = 37
+
+        val resolvedVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()
+            ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+            ?: (project.findProperty("buildNumber") as String?)?.toIntOrNull()
+            ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let { 100000 + it }
+            ?: 100002
+
+        val resolvedVersionName = (project.findProperty("appVersionName") as String?)
+            ?: System.getenv("APP_VERSION_NAME")
+            ?: (project.findProperty("versionName") as String?)
+            ?: "testing.$resolvedVersionCode"
+
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {

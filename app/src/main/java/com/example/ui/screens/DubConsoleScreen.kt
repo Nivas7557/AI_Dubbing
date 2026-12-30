@@ -602,6 +602,7 @@ fun DubConsoleScreen(
                                 hasCleanBgm = playbackState.hasCleanBgm,
                                 mixState = trackMixState,
                                 waveforms = timelineWaveforms,
+                                isPlaying = playbackState.isPlaying,
                                 onSeekTo = viewModel::seekTo,
                                 onToggleMute = viewModel::toggleTrackMute,
                                 onToggleSolo = viewModel::toggleTrackSolo,

@@ -1072,12 +1072,16 @@ class OfflineModelManager(private val context: Context) {
     private fun buildBundleTasks(spec: OfflineModelSpec): List<BundleFileTask> {
         val dir = modelDir(spec.id)
         val totalApproxBytes = (spec.approxSizeMb * 1024f * 1024f).roundToLong().coerceAtLeast(0L)
-        val hasDecoder = !spec.decoderUrl.isNullOrBlank() && !spec.decoderFileName.isNullOrBlank()
-        val hasTokenizer = !spec.tokenizerUrl.isNullOrBlank() && !spec.tokenizerFileName.isNullOrBlank()
-        val hasConfig = !spec.configUrl.isNullOrBlank() && !spec.configFileName.isNullOrBlank()
+        val decoderUrl = spec.decoderUrl
+        val decoderFileName = spec.decoderFileName
+        val tokenizerUrl = spec.tokenizerUrl
+        val tokenizerFileName = spec.tokenizerFileName
+        val configUrl = spec.configUrl
+        val configFileName = spec.configFileName
 
         val list = mutableListOf<BundleFileTask>()
-        if (hasDecoder) {
+        if (!decoderUrl.isNullOrBlank() && !decoderFileName.isNullOrBlank()) {
+            val hasTokenizer = !tokenizerUrl.isNullOrBlank() && !tokenizerFileName.isNullOrBlank()
             // Whisper ONNX bundle: encoder (~28%), decoder (~66%), tokenizer (~6%) fallback weights before HEAD probe.
             val encEst = (totalApproxBytes * 0.28).roundToLong().coerceAtLeast(1L)
             val decEst = (totalApproxBytes * 0.66).roundToLong().coerceAtLeast(1L)
@@ -1095,8 +1099,8 @@ class OfflineModelManager(private val context: Context) {
             )
             list.add(
                 BundleFileTask(
-                    url = spec.decoderUrl!!,
-                    destFile = File(dir, spec.decoderFileName!!),
+                    url = decoderUrl,
+                    destFile = File(dir, decoderFileName),
                     shortLabel = "Dec",
                     fullLabel = "Decoder Model",
                     required = true,
@@ -1104,11 +1108,11 @@ class OfflineModelManager(private val context: Context) {
                     estimatedBytes = decEst
                 )
             )
-            if (hasTokenizer) {
+            if (!tokenizerUrl.isNullOrBlank() && !tokenizerFileName.isNullOrBlank()) {
                 list.add(
                     BundleFileTask(
-                        url = spec.tokenizerUrl!!,
-                        destFile = File(dir, spec.tokenizerFileName!!),
+                        url = tokenizerUrl,
+                        destFile = File(dir, tokenizerFileName),
                         shortLabel = "Tok",
                         fullLabel = "Tokenizer JSON",
                         required = true,
@@ -1118,6 +1122,7 @@ class OfflineModelManager(private val context: Context) {
                 )
             }
         } else {
+            val hasConfig = !configUrl.isNullOrBlank() && !configFileName.isNullOrBlank()
             val cfgEst = if (hasConfig) 8_192L else 0L
             val primaryEst = (totalApproxBytes - cfgEst).coerceAtLeast(0L)
             list.add(
@@ -1131,11 +1136,11 @@ class OfflineModelManager(private val context: Context) {
                     estimatedBytes = primaryEst
                 )
             )
-            if (hasConfig) {
+            if (!configUrl.isNullOrBlank() && !configFileName.isNullOrBlank()) {
                 list.add(
                     BundleFileTask(
-                        url = spec.configUrl!!,
-                        destFile = File(dir, spec.configFileName!!),
+                        url = configUrl,
+                        destFile = File(dir, configFileName),
                         shortLabel = "Config",
                         fullLabel = "Voice Config JSON",
                         required = false,

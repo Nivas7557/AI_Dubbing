@@ -128,9 +128,10 @@ class VoxDubPlayerController(
         colabVideoPath: String?,
         isolatedBgmPath: String? = null
     ) {
-        val colabExists = colabVideoPath != null && File(colabVideoPath).exists()
+        val validColabPath = colabVideoPath?.takeIf { File(it).exists() }
+        val colabExists = validColabPath != null
         isColabRemuxed = colabExists
-        val effectiveVideo = if (colabExists) colabVideoPath!! else videoUriString
+        val effectiveVideo = validColabPath ?: videoUriString
         val effectiveDub = if (colabExists) {
             null // Colab video already contains remuxed cloned voice + Demucs BGM
         } else {

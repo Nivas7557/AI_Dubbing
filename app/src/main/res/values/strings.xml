@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">VoxDub</string>
+    <string name="home_tab_projects">Projects</string>
+    <string name="home_tab_studio">Studio</string>
+    <string name="home_new_dub_title">Start a new dub</string>
+    <string name="home_pick_video">Pick Video to Dub</string>
+    <string name="home_analyzing_video">Analyzing Video Acoustics...</string>
+    <string name="home_engine_hub_title">Voice Engine &amp; Offline Models</string>
+    <string name="home_manage_models">Models &amp; Settings</string>
+    <string name="home_usage_guide_title">Workflow Guide</string>
+    <string name="home_usage_guide_subtitle">Learn how to analyze beats, tune emotions, switch engines &amp; export crisp MP4s.</string>
+    <string name="home_open_guide">Open Guide</string>
 </resources>
