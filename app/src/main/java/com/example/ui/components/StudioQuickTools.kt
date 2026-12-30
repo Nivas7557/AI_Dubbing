@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -523,5 +526,116 @@ private fun StepHintBadge(text: String, active: Boolean) {
             },
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
+    }
+}
+
+@Composable
+fun PipelineProgressControlCard(
+    stage: String,
+    progressPercent: Int,
+    isPaused: Boolean,
+    onTogglePause: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val safePercent = progressPercent.coerceIn(0, 100)
+    val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = safePercent / 100f,
+        label = "pipeline_progress_anim"
+    )
+    val accentColor = if (isPaused) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = if (isPaused) 0.55f else 0.25f)),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp)
+            ) {
+                Text(
+                    text = if (isPaused) "Paused · $stage" else stage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isPaused) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    color = accentColor.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "$safePercent%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("pipeline_progress_percent")
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    color = accentColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    drawStopIndicator = {},
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(8.dp)
+                        .testTag("pipeline_linear_progress")
+                )
+                IconButton(
+                    onClick = onTogglePause,
+                    modifier = Modifier.testTag("pipeline_pause_resume_button")
+                ) {
+                    Icon(
+                        imageVector = if (isPaused) {
+                            Icons.Rounded.PlayArrow
+                        } else {
+                            StudioIcons.Pause
+                        },
+                        contentDescription = if (isPaused) "Continue processing" else "Pause processing",
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("pipeline_cancel_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cancel processing",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
     }
 }

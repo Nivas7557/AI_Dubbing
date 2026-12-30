@@ -350,24 +350,14 @@ fun PlayerLabScreen(
 
                     when (val pState = pipelineState) {
                         is PipelineUiState.Working -> {
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                            ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(10.dp)
-                                ) {
-                                    Text(pState.stage, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    LinearProgressIndicator(
-                                        progress = { pState.progressPercent / 100f },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            }
+                            com.example.ui.components.PipelineProgressControlCard(
+                                stage = pState.stage,
+                                progressPercent = pState.progressPercent,
+                                isPaused = pState.isPaused,
+                                onTogglePause = viewModel::togglePausePipeline,
+                                onCancel = viewModel::cancelPipeline,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
                         }
                         is PipelineUiState.Error -> {
                             Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {

@@ -42,7 +42,10 @@
 # --- Firebase AI Logic & App Check ---
 -keep class com.google.firebase.ai.** { *; }
 -keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
 -dontwarn com.google.firebase.**
+-dontwarn com.google.android.recaptcha.**
 
 # --- Media3 ExoPlayer / Transformer ---
 -keepclassmembers class androidx.media3.** {

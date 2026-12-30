@@ -43,8 +43,10 @@ import com.example.media.SpeakerAudioSpan
 import com.example.media.TrackMixState
 import com.example.media.VoxDubPlayerController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -58,7 +60,11 @@ private const val TAG = "DubProjectViewModel"
 
 sealed interface PipelineUiState {
     data object Idle : PipelineUiState
-    data class Working(val stage: String, val progressPercent: Int) : PipelineUiState
+    data class Working(
+        val stage: String,
+        val progressPercent: Int,
+        val isPaused: Boolean = false
+    ) : PipelineUiState
     data class Error(
         val message: String,
         val debugToken: String? = null,
@@ -117,6 +123,81 @@ class DubProjectViewModel(
 
     // Remembers when the user switched to zero-quota offline TTS so Re-Render/Batch won't hit Gemini 429 again.
     private var lastUsedOfflineFallback: Boolean = false
+
+    private var activePipelineJob: Job? = null
+    @Volatile
+    private var isPipelinePausedFlag: Boolean = false
+    @Volatile
+    private var isPipelineCancelledFlag: Boolean = false
+
+    private fun updateWorkingState(stage: String, progressPercent: Int) {
+        if (isPipelineCancelledFlag) return
+        _pipelineState.value = PipelineUiState.Working(
+            stage = stage,
+            progressPercent = progressPercent.coerceIn(0, 100),
+            isPaused = isPipelinePausedFlag
+        )
+    }
+
+    private suspend fun awaitPipelineResumed() {
+        while (isPipelinePausedFlag && !isPipelineCancelledFlag) {
+            delay(150L)
+        }
+        if (isPipelineCancelledFlag) {
+            throw CancellationException("Pipeline cancelled by user")
+        }
+    }
+
+    private fun launchPipelineJob(block: suspend CoroutineScope.() -> Unit) {
+        activePipelineJob?.cancel()
+        isPipelinePausedFlag = false
+        isPipelineCancelledFlag = false
+        activePipelineJob = viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                if (coroutineContext[Job] === activePipelineJob) {
+                    activePipelineJob = null
+                    isPipelinePausedFlag = false
+                }
+            }
+        }
+    }
+
+    fun togglePausePipeline() {
+        val current = _pipelineState.value as? PipelineUiState.Working ?: return
+        val nextPaused = !isPipelinePausedFlag
+        isPipelinePausedFlag = nextPaused
+        _pipelineState.value = current.copy(isPaused = nextPaused)
+        _studioNotice.value = if (nextPaused) {
+            "Paused at ${current.progressPercent}%. Tap Play to continue."
+        } else {
+            "Resumed processing..."
+        }
+    }
+
+    fun cancelPipeline() {
+        isPipelinePausedFlag = false
+        isPipelineCancelledFlag = true
+        activePipelineJob?.cancel()
+        activePipelineJob = null
+        _pipelineState.value = PipelineUiState.Idle
+        _studioNotice.value = "Process cancelled."
+        viewModelScope.launch {
+            val current = container.projectRepository.getProject(projectId) ?: return@launch
+            if (current.status == ProjectStatus.ANALYZING.name || current.status == ProjectStatus.SYNTHESIZING.name) {
+                val hasSegments = container.projectRepository.getSegments(projectId).isNotEmpty()
+                val resetStatus = when {
+                    current.dubbedAudioPath != null || current.colabResultVideoPath != null -> ProjectStatus.READY.name
+                    hasSegments -> ProjectStatus.SCRIPT_READY.name
+                    else -> ProjectStatus.DRAFT.name
+                }
+                container.projectRepository.updateProject(current.copy(status = resetStatus))
+            }
+        }
+    }
 
     fun clearStudioNotice() {
         _studioNotice.value = null
@@ -869,9 +950,9 @@ class DubProjectViewModel(
     }
 
     fun analyzeWithGemini(targetLanguage: DubLanguage) {
-        viewModelScope.launch {
-            val current = container.projectRepository.getProject(projectId) ?: return@launch
-            _pipelineState.value = PipelineUiState.Working("Inspecting video acoustics & lip gaps...", 15)
+        launchPipelineJob {
+            val current = container.projectRepository.getProject(projectId) ?: return@launchPipelineJob
+            updateWorkingState("Inspecting video acoustics & lip gaps...", 15)
             container.projectRepository.updateProject(
                 current.copy(
                     status = ProjectStatus.ANALYZING.name,
@@ -905,7 +986,8 @@ class DubProjectViewModel(
                     detectedPausesCount = audioPayload.detectedPausesCount.coerceAtLeast(1)
                 )
 
-                _pipelineState.value = PipelineUiState.Working(
+                awaitPipelineResumed()
+                updateWorkingState(
                     "Translating dialogue to ${targetLanguage.displayName} (${audioPayload.speechWindows.size} bursts, ${keyframes.size} frames)...",
                     60
                 )
@@ -967,12 +1049,12 @@ class DubProjectViewModel(
 
     // Builds frame-aligned cues and transcribes real speech offline via Whisper ONNX when installed.
     fun buildOfflineAcousticCues(targetLanguage: DubLanguage) {
-        viewModelScope.launch {
-            val current = container.projectRepository.getProject(projectId) ?: return@launch
+        launchPipelineJob {
+            val current = container.projectRepository.getProject(projectId) ?: return@launchPipelineJob
             container.offlineModelManager.refreshInventory()
             val whisperBundle = container.offlineModelManager.getInstalledWhisperBundle()
             val partialWhisperOnly = container.offlineModelManager.hasPartialWhisperEncoderOnly()
-            _pipelineState.value = PipelineUiState.Working(
+            updateWorkingState(
                 if (whisperBundle != null) {
                     "Extracting audio & speech bursts for ${whisperBundle.first.name}..."
                 } else {
@@ -1008,9 +1090,12 @@ class DubProjectViewModel(
                         val durSec = ((w.endMs - w.startMs).coerceAtLeast(250L)) / 1000.0
                         var spokenText = ""
 
+                        awaitPipelineResumed()
+                        coroutineContext.ensureActive()
+
                         if (whisperBundle != null && extracted.pcmSamples.isNotEmpty()) {
                             val pct = 25 + (((idx + 1).toFloat() / validWindows.size.coerceAtLeast(1)) * 68f).toInt()
-                            _pipelineState.value = PipelineUiState.Working(
+                            updateWorkingState(
                                 "Transcribing burst ${idx + 1}/${validWindows.size} offline (${whisperBundle.first.tierLabel})...",
                                 pct
                             )
@@ -1131,12 +1216,12 @@ class DubProjectViewModel(
 
     // Translates existing script cue lines on-device using ML Kit Translate (0 Gemini quota / 0 App Check).
     fun translateCuesOffline(sourceLangCode: String, targetLanguage: DubLanguage) {
-        viewModelScope.launch {
-            val current = container.projectRepository.getProject(projectId) ?: return@launch
+        launchPipelineJob {
+            val current = container.projectRepository.getProject(projectId) ?: return@launchPipelineJob
             val currentSegments = container.projectRepository.getSegments(projectId)
             if (currentSegments.isEmpty()) {
                 _studioNotice.value = "Detect audio cues or add script lines first before translating offline."
-                return@launch
+                return@launchPipelineJob
             }
             val hasRealText = currentSegments.any { seg ->
                 val raw = seg.originalText.trim()
@@ -1146,9 +1231,9 @@ class DubProjectViewModel(
             }
             if (!hasRealText) {
                 _studioNotice.value = "Tap Edit on a cue to enter spoken words (or run Gemini / Whisper STT), then translate offline!"
-                return@launch
+                return@launchPipelineJob
             }
-            _pipelineState.value = PipelineUiState.Working(
+            updateWorkingState(
                 "Re-translating ${currentSegments.size} lines to ${targetLanguage.displayName} (Offline ML Kit)...",
                 25
             )
@@ -1158,7 +1243,7 @@ class DubProjectViewModel(
                 targetCodeOrName = targetLanguage.isoCode,
                 onProgress = { done, total ->
                     val pct = 25 + ((done.toFloat() / total.coerceAtLeast(1)) * 70).toInt()
-                    _pipelineState.value = PipelineUiState.Working(
+                    updateWorkingState(
                         "Re-translated $done/$total lines (${targetLanguage.displayName})...",
                         pct
                     )
@@ -1196,14 +1281,14 @@ class DubProjectViewModel(
         useOfflineFallback: Boolean = false,
         onReady: () -> Unit
     ) {
-        viewModelScope.launch {
-            val current = container.projectRepository.getProject(projectId) ?: return@launch
+        launchPipelineJob {
+            val current = container.projectRepository.getProject(projectId) ?: return@launchPipelineJob
             val currentSegments = container.projectRepository.getSegments(projectId)
             if (currentSegments.isEmpty()) {
                 _pipelineState.value = PipelineUiState.Error(
                     "Run Gemini Lip-Timed Analysis first so dialogue cues are ready."
                 )
-                return@launch
+                return@launchPipelineJob
             }
 
             val language = DubLanguage.fromCodeOrName(current.targetLanguageCode)
@@ -1225,14 +1310,14 @@ class DubProjectViewModel(
                         _pipelineState.value = PipelineUiState.Error(
                             "Link your GPU worker URL (Colab / Kaggle / HF / PC) in Option 2 Bridge first, or switch to Option 1."
                         )
-                        return@launch
+                        return@launchPipelineJob
                     }
                     val localFile = File(current.videoUri)
                     require(localFile.exists()) { "Source video file is missing from app storage." }
 
                     var refFile = _actorSamplePath.value?.let { File(it) }?.takeIf { it.exists() }
                     if (refFile == null) {
-                        _pipelineState.value = PipelineUiState.Working("Auto-extracting clean actor voice sample...", 6)
+                        updateWorkingState("Auto-extracting clean actor voice sample...", 6)
                         refFile = container.metadataInspector.extractActorReferenceSampleWav(
                             projectId = projectId,
                             videoUriString = current.videoUri
@@ -1256,8 +1341,11 @@ class DubProjectViewModel(
                         referenceSampleWav = refFile,
                         adrGuideFiles = adrMap,
                         cloneEngine = studioSettings.gpuCloneEngine,
+                        isPaused = { isPipelinePausedFlag },
+                        isCancelled = { isPipelineCancelledFlag },
+                        awaitIfPaused = { awaitPipelineResumed() },
                         onProgress = { stage, pct ->
-                            _pipelineState.value = PipelineUiState.Working(stage, pct)
+                            updateWorkingState(stage, pct)
                         }
                     )
 
@@ -1280,7 +1368,7 @@ class DubProjectViewModel(
                         useLocalMinorEngine -> "Chunked Minor Offline Engine (0 quota)..."
                         else -> "Batching Gemini Neural Studio Voice..."
                     }
-                    _pipelineState.value = PipelineUiState.Working(label, 20)
+                    updateWorkingState(label, 20)
                     val adrMap = container.micGuideRecorder.getExistingAdrMap(projectId, currentSegments.map { it.id })
                     _adrGuideFiles.value = adrMap
 
@@ -1303,7 +1391,7 @@ class DubProjectViewModel(
                         activeOnnxConfigFile = activeOnnx?.second,
                         onSegmentProgress = { done, total ->
                             val pct = 20 + ((done.toFloat() / total.coerceAtLeast(1)) * 75).toInt()
-                            _pipelineState.value = PipelineUiState.Working(
+                            updateWorkingState(
                                 when {
                                     usingOnnxBrain -> "ONNX Brain frame-aligned cue $done/$total..."
                                     useLocalMinorEngine -> "Offline chunked cue $done/$total..."

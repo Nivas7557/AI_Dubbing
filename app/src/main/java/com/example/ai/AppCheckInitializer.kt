@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
+import com.example.R
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.AppCheckToken
 import com.google.firebase.appcheck.FirebaseAppCheck
@@ -30,6 +31,12 @@ class AppCheckSetupException(
     cause: Throwable? = null
 ) : IllegalStateException(message, cause)
 
+private var lastRateLimitAtMs: Long = 0L
+private var rotatedThisSession: Boolean = false
+private var lastInitFailureReason: String? = null
+private var appCheckProviderInstalled: Boolean = false
+private const val RATE_LIMIT_COOLDOWN_MS = 45_000L
+
 // Installs the best available App Check provider factory at app startup.
 fun configureAppCheck(context: Context, intent: Intent?) {
     val appContext = context.applicationContext
@@ -40,6 +47,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseApp.getInstance()
         }
         if (firebaseApp == null) {
+            lastInitFailureReason = "FirebaseApp.initializeApp() returned null (google-services.json missing in APK)."
             Log.e(
                 TAG,
                 "FirebaseApp.initializeApp() returned null — google-services.json resources " +
@@ -52,34 +60,54 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             ensureStableDebugSecret(appContext, firebaseApp, debugToken)
 
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+            FirebaseAppCheck.getInstance(firebaseApp).installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
+            appCheckProviderInstalled = true
+            lastInitFailureReason = null
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
-            val resId = appContext.resources.getIdentifier(
-                RECAPTCHA_SITE_KEY_RES,
-                "string",
-                appContext.packageName
-            )
-            val siteKey = if (resId != 0) appContext.getString(resId).trim() else ""
+            val siteKey = resolveRecaptchaSiteKey(appContext)
             if (siteKey.isNotBlank() && siteKey != "recaptcha-site-key-pending-publish") {
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                FirebaseAppCheck.getInstance(firebaseApp).installAppCheckProviderFactory(
                     RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                 )
+                appCheckProviderInstalled = true
+                lastInitFailureReason = null
                 Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
             } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found or blank in package.")
+                val msg = "reCAPTCHA site key (recaptcha_site_key) is missing or blank in this release APK."
+                appCheckProviderInstalled = false
+                lastInitFailureReason = msg
+                Log.e(TAG, msg)
             }
         }
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        appCheckProviderInstalled = false
+        lastInitFailureReason = "App Check provider init error: ${e.javaClass.simpleName}: ${e.localizedMessage ?: "unknown"}"
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
 
-private var lastRateLimitAtMs: Long = 0L
-private var rotatedThisSession: Boolean = false
-private const val RATE_LIMIT_COOLDOWN_MS = 45_000L
+private fun resolveRecaptchaSiteKey(appContext: Context): String {
+    // Direct R.string reference prevents Android Resource Shrinker (isShrinkResources = true)
+    // from stripping recaptcha_site_key out of minified release APKs.
+    val direct = runCatching {
+        appContext.getString(R.string.recaptcha_site_key).trim()
+    }.getOrDefault("")
+    if (direct.isNotBlank()) return direct
+
+    val resId = appContext.resources.getIdentifier(
+        RECAPTCHA_SITE_KEY_RES,
+        "string",
+        appContext.packageName
+    )
+    return if (resId != 0) {
+        runCatching { appContext.getString(resId).trim() }.getOrDefault("")
+    } else {
+        ""
+    }
+}
 
 // Snapshot of the active local Firebase project & debug token state for proactive UI display.
 data class DebugTokenSnapshot(
@@ -167,6 +195,11 @@ suspend fun verifyAppCheckBeforeAiCall(context: Context) {
         )
     }
 
+    // If provider wasn't installed yet (e.g. activity recreation edge case), attempt once before token request.
+    if (!appCheckProviderInstalled) {
+        configureAppCheck(appContext, null)
+    }
+
     val appCheck = FirebaseAppCheck.getInstance(app)
     val result = fetchTokenOnce(appCheck, forceRefresh = false)
     if (result.isSuccess) {
@@ -196,11 +229,17 @@ suspend fun verifyAppCheckBeforeAiCall(context: Context) {
             cause = error
         )
     } else {
-        throw AppCheckSetupException(
-            message = "App Check verification failed on project '$projectId' ($rawReason). " +
+        val initHint = lastInitFailureReason
+        val message = if (!initHint.isNullOrBlank() || rawReason.contains("No AppCheckProvider installed", ignoreCase = true)) {
+            "App Check provider failed to load in this release APK (${initHint ?: rawReason}). Rebuild with keep.xml & reCAPTCHA ProGuard rules, or switch to Free Offline / Free GPU mode."
+        } else {
+            "App Check verification failed on project '$projectId' ($rawReason). " +
                 "Verify that package '${appContext.packageName}' and this APK's release keystore SHA-256 " +
                 "are registered in Firebase Console ($projectId -> App Check / reCAPTCHA Enterprise), " +
-                "or switch to Free Offline / Colab GPU mode.",
+                "or switch to Free Offline / Colab GPU mode."
+        }
+        throw AppCheckSetupException(
+            message = message,
             firebaseProjectId = projectId,
             cause = error
         )

@@ -1268,6 +1268,14 @@ fun NeuralEngineTuningCard(
                 valueLabel = "${(tuning.timbreWarmth * 100).roundToInt()}%",
                 value = tuning.timbreWarmth,
                 range = 0f..1f,
+                liveHint = if (tuning.timbreWarmth > 0.55f) "Fuller, richer voice body" else "Lighter, cleaner tone",
+                guide = ControlGuideInfo(
+                    title = "Speaker Timber Warmth",
+                    summary = "Adds rich lower-mid body so the dubbed voice sounds warm and natural like a studio mic.",
+                    lowLabel = "Lighter / thinner voice",
+                    highLabel = "Warm / full cinema body",
+                    proTip = "45%–65% helps reduce robotic flatness."
+                ),
                 tag = "tuning_warmth_slider",
                 onValueChange = { onUpdateTuning(tuning.copy(timbreWarmth = it)) }
             )
@@ -1277,6 +1285,14 @@ fun NeuralEngineTuningCard(
                 valueLabel = "${(tuning.airPresence * 100).roundToInt()}%",
                 value = tuning.airPresence,
                 range = 0f..1f,
+                liveHint = if (tuning.airPresence > 0.55f) "Crisp words that cut through music" else "Softer high frequencies",
+                guide = ControlGuideInfo(
+                    title = "Vocal Air & Presence",
+                    summary = "Sharpens crisp high frequencies so speech stays easy to understand over loud BGM.",
+                    lowLabel = "Softer, mellow voice",
+                    highLabel = "Bright, crisp studio presence",
+                    proTip = "Increase when background music masks dialogue."
+                ),
                 tag = "tuning_air_slider",
                 onValueChange = { onUpdateTuning(tuning.copy(airPresence = it)) }
             )
@@ -1286,6 +1302,14 @@ fun NeuralEngineTuningCard(
                 valueLabel = "${(tuning.breathTexture * 100).roundToInt()}%",
                 value = tuning.breathTexture,
                 range = 0f..1f,
+                liveHint = if (tuning.breathTexture > 0.25f) "Intimate breathy air added" else "Solid clean projection",
+                guide = ControlGuideInfo(
+                    title = "Breath & Whisper Texture",
+                    summary = "Blends subtle natural breathiness so dialogue doesn't sound overly synthetic.",
+                    lowLabel = "Clean, firm projection",
+                    highLabel = "Soft, intimate breathy texture",
+                    proTip = "Try 15%–30% for emotional close-up scenes."
+                ),
                 tag = "tuning_breath_slider",
                 onValueChange = { onUpdateTuning(tuning.copy(breathTexture = it)) }
             )
@@ -1295,6 +1319,18 @@ fun NeuralEngineTuningCard(
                 valueLabel = "${(tuning.prosodyStrength * 100).roundToInt()}%",
                 value = tuning.prosodyStrength,
                 range = 0f..1.5f,
+                liveHint = when {
+                    tuning.prosodyStrength < 0.7f -> "Flatter, calmer delivery"
+                    tuning.prosodyStrength > 1.15f -> "Strong emotional highs & lows"
+                    else -> "Balanced natural acting"
+                },
+                guide = ControlGuideInfo(
+                    title = "Inflection Curve Strength",
+                    summary = "Controls how strongly your word-by-word pitch curve (from Tone tab) shapes the voice.",
+                    lowLabel = "Subtle / flatter reading",
+                    highLabel = "Very expressive dramatic acting",
+                    proTip = "Raise above 100% if curves in Tone tab feel too mild."
+                ),
                 tag = "tuning_prosody_slider",
                 onValueChange = { onUpdateTuning(tuning.copy(prosodyStrength = it)) }
             )
@@ -1304,6 +1340,14 @@ fun NeuralEngineTuningCard(
                 valueLabel = "${(tuning.formantPreserve * 100).roundToInt()}%",
                 value = tuning.formantPreserve,
                 range = 0f..1f,
+                liveHint = if (tuning.formantPreserve > 0.6f) "Protects natural human throat shape" else "Allows stronger chipmunk/giant shift",
+                guide = ControlGuideInfo(
+                    title = "Anti-Robotic Formant Lock",
+                    summary = "Keeps the speaker's natural throat resonance stable when pitch shifts up or down.",
+                    lowLabel = "Pitch shifts sound cartoon-like",
+                    highLabel = "Natural human voice quality",
+                    proTip = "Keep around 70%–95% for realistic dubbing."
+                ),
                 tag = "tuning_formant_slider",
                 onValueChange = { onUpdateTuning(tuning.copy(formantPreserve = it)) }
             )
@@ -1339,6 +1383,18 @@ fun NeuralEngineTuningCard(
                         valueLabel = "${tuning.cloneDiffusionSteps} steps",
                         value = tuning.cloneDiffusionSteps.toFloat(),
                         range = 15f..50f,
+                        liveHint = when {
+                            tuning.cloneDiffusionSteps <= 22 -> "Fast render, basic voice texture"
+                            tuning.cloneDiffusionSteps >= 38 -> "Slowest render, highest voice detail"
+                            else -> "Balanced speed & clone quality"
+                        },
+                        guide = ControlGuideInfo(
+                            title = "Clone Diffusion Steps",
+                            summary = "Used by Colab/GPU Seed-VC cloning to control how many refinement passes generate the cloned voice.",
+                            lowLabel = "15–20: faster GPU render",
+                            highLabel = "35–50: crisper voice match",
+                            proTip = "25–30 steps is the best everyday balance."
+                        ),
                         tag = "tuning_diffusion_slider",
                         onValueChange = {
                             onUpdateTuning(tuning.copy(cloneDiffusionSteps = it.roundToInt()))
@@ -1396,22 +1452,44 @@ private fun WordParamSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     tag: String,
+    liveHint: String? = null,
+    guide: ControlGuideInfo? = null,
     onValueChange: (Float) -> Unit
 ) {
     Column {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (guide != null) {
+                    InteractiveControlHelpButton(
+                        guide = guide,
+                        testTag = "${tag}_help"
+                    )
+                }
+            }
             Text(
                 text = valueLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
+            )
+        }
+        if (!liveHint.isNullOrBlank()) {
+            Text(
+                text = liveHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
             )
         }
         Slider(

@@ -471,19 +471,13 @@ fun DubConsoleScreen(
                 item {
                     AnimatedVisibility(visible = pipelineState is PipelineUiState.Working) {
                         val working = pipelineState as? PipelineUiState.Working ?: return@AnimatedVisibility
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                                Text(working.stage, style = MaterialTheme.typography.bodyMedium)
-                                LinearProgressIndicator(
-                                    progress = { working.progressPercent / 100f },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
+                        com.example.ui.components.PipelineProgressControlCard(
+                            stage = working.stage,
+                            progressPercent = working.progressPercent,
+                            isPaused = working.isPaused,
+                            onTogglePause = viewModel::togglePausePipeline,
+                            onCancel = viewModel::cancelPipeline
+                        )
                     }
                 }
 
@@ -545,11 +539,27 @@ fun DubConsoleScreen(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
                                     Text(err.message, style = MaterialTheme.typography.bodySmall)
-                                    OutlinedButton(
-                                        onClick = { viewModel.dismissPipelineError() },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.height(48.dp)
-                                    ) { Text("Dismiss") }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                selectWorkflow(ConsoleWorkflow.FREE_OFFLINE)
+                                                viewModel.dismissPipelineError()
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("error_switch_offline_button")
+                                        ) { Text("Use Offline") }
+                                        OutlinedButton(
+                                            onClick = { viewModel.dismissPipelineError() },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.height(48.dp)
+                                        ) { Text("Dismiss") }
+                                    }
                                 }
                             }
                         }

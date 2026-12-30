@@ -13,15 +13,19 @@ import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import retrofit2.Retrofit
@@ -32,7 +36,9 @@ import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 @JsonClass(generateAdapter = true)
@@ -142,15 +148,30 @@ class ColabWorkerClient(private val context: Context) {
         referenceSampleWav: File? = null,
         adrGuideFiles: Map<Long, String> = emptyMap(),
         cloneEngine: String = "qwen3_telugu_seedvc",
+        isPaused: () -> Boolean = { false },
+        isCancelled: () -> Boolean = { false },
+        awaitIfPaused: suspend () -> Unit = {},
         onProgress: (stage: String, percent: Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val api = buildApi(baseUrl)
-        onProgress("Uploading video, voice sample & ADR guides to GPU...", 8)
+        awaitIfPaused()
+        if (isCancelled()) throw CancellationException("GPU job cancelled")
+        onProgress("Uploading video, voice sample & ADR guides to GPU...", 2)
 
+        val videoBody = PausableProgressRequestBody(
+            file = localVideoFile,
+            mediaType = "video/mp4".toMediaType(),
+            isPaused = isPaused,
+            isCancelled = isCancelled,
+            onUploadPercent = { uploadPct ->
+                val scaled = 2 + ((uploadPct / 100f) * 18f).toInt()
+                onProgress("Uploading video to GPU ($uploadPct%)...", scaled.coerceIn(2, 20))
+            }
+        )
         val videoPart = MultipartBody.Part.createFormData(
             "video",
             localVideoFile.name,
-            localVideoFile.asRequestBody("video/mp4".toMediaType())
+            videoBody
         )
         val refPart = referenceSampleWav?.takeIf { it.exists() && it.length() > 100L }?.let { f ->
             MultipartBody.Part.createFormData(
@@ -237,26 +258,36 @@ class ColabWorkerClient(private val context: Context) {
             put("echo_wet", audioFxRack.echoWetMix)
         }.toString()
 
-        val submitResp = api.submitDubJob(
-            video = videoPart,
-            targetLanguage = targetLanguageCode.toRequestBody(textPlain),
-            enableLipSync = enableVisualLipSync.toString().toRequestBody(textPlain),
-            preserveBgm = preserveBgm.toString().toRequestBody(textPlain),
-            segmentsJson = segmentsPayload.toRequestBody("application/json".toMediaType()),
-            neuralTuningJson = tuningPayload.toRequestBody("application/json".toMediaType()),
-            cloneEngine = cloneEngine.ifBlank { "qwen3_telugu_seedvc" }.toRequestBody(textPlain),
-            audioFxJson = audioFxPayload.toRequestBody("application/json".toMediaType()),
-            referenceWav = refPart,
-            driverFiles = driverParts
-        )
+        val submitResp = try {
+            api.submitDubJob(
+                video = videoPart,
+                targetLanguage = targetLanguageCode.toRequestBody(textPlain),
+                enableLipSync = enableVisualLipSync.toString().toRequestBody(textPlain),
+                preserveBgm = preserveBgm.toString().toRequestBody(textPlain),
+                segmentsJson = segmentsPayload.toRequestBody("application/json".toMediaType()),
+                neuralTuningJson = tuningPayload.toRequestBody("application/json".toMediaType()),
+                cloneEngine = cloneEngine.ifBlank { "qwen3_telugu_seedvc" }.toRequestBody(textPlain),
+                audioFxJson = audioFxPayload.toRequestBody("application/json".toMediaType()),
+                referenceWav = refPart,
+                driverFiles = driverParts
+            )
+        } catch (e: IOException) {
+            if (isCancelled()) throw CancellationException("GPU upload cancelled", e)
+            throw e
+        }
 
         var resultUrl: String? = null
         var consecutivePollErrors = 0
         while (resultUrl == null) {
+            awaitIfPaused()
+            if (isCancelled()) throw CancellationException("GPU job cancelled")
             delay(2500L)
+            awaitIfPaused()
+            if (isCancelled()) throw CancellationException("GPU job cancelled")
             val status = try {
                 api.getJobStatus(submitResp.jobId).also { consecutivePollErrors = 0 }
             } catch (e: Exception) {
+                if (isCancelled()) throw CancellationException("GPU job cancelled", e)
                 consecutivePollErrors++
                 if (consecutivePollErrors >= 5) {
                     throw IllegalStateException("Lost connection to GPU worker tunnel (${e.message ?: "timeout"}).")
@@ -281,7 +312,7 @@ class ColabWorkerClient(private val context: Context) {
             }
         }
 
-        onProgress("Downloading lip-synced MP4...", 96)
+        onProgress("Downloading lip-synced MP4...", 94)
         val fullDownloadUrl = if (resultUrl.startsWith("http")) {
             resultUrl
         } else {
@@ -297,12 +328,72 @@ class ColabWorkerClient(private val context: Context) {
                 throw IllegalStateException("Failed to download Colab output (HTTP ${resp.code}).")
             }
             val body = resp.body ?: throw IllegalStateException("Empty download stream from Colab.")
+            val totalBytes = body.contentLength()
+            var copied = 0L
+            var lastPct = -1
+            val buffer = ByteArray(16 * 1024)
             body.byteStream().use { input ->
                 FileOutputStream(outFile).use { output ->
-                    input.copyTo(output)
+                    while (true) {
+                        awaitIfPaused()
+                        if (isCancelled()) throw CancellationException("GPU download cancelled")
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        copied += read
+                        if (totalBytes > 0L) {
+                            val dlPct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            if (dlPct != lastPct) {
+                                lastPct = dlPct
+                                val scaled = 94 + ((dlPct / 100f) * 6f).toInt()
+                                onProgress("Downloading lip-synced MP4 ($dlPct%)...", scaled.coerceIn(94, 100))
+                            }
+                        }
+                    }
                 }
             }
         }
         outFile
+    }
+}
+
+private class PausableProgressRequestBody(
+    private val file: File,
+    private val mediaType: MediaType,
+    private val isPaused: () -> Boolean,
+    private val isCancelled: () -> Boolean,
+    private val onUploadPercent: (Int) -> Unit
+) : RequestBody() {
+    override fun contentType(): MediaType = mediaType
+    override fun contentLength(): Long = file.length()
+
+    override fun writeTo(sink: BufferedSink) {
+        val total = file.length().coerceAtLeast(1L)
+        val buffer = ByteArray(16 * 1024)
+        var uploaded = 0L
+        var lastPercent = -1
+        FileInputStream(file).use { input ->
+            while (true) {
+                while (isPaused()) {
+                    if (isCancelled()) throw IOException("Upload cancelled by user")
+                    try {
+                        Thread.sleep(150L)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IOException("Upload interrupted", e)
+                    }
+                }
+                if (isCancelled()) throw IOException("Upload cancelled by user")
+                val read = input.read(buffer)
+                if (read == -1) break
+                sink.write(buffer, 0, read)
+                uploaded += read
+                val pct = ((uploaded * 100L) / total).toInt().coerceIn(0, 100)
+                if (pct != lastPercent) {
+                    lastPercent = pct
+                    onUploadPercent(pct)
+                }
+            }
+        }
     }
 }
