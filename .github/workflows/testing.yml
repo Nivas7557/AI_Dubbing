@@ -812,7 +812,7 @@ jobs:
         if: steps.keystore.outputs.duplicate_commit != 'true'
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.10.2'
+          gradle-version: '9.3.1'
           cache-read-only: false
 
       - name: Get IST Time, Date & Shared Monotonic App Version
