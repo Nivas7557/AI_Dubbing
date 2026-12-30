@@ -17,18 +17,45 @@ on:
           - 'Own Repo Folder'
           - 'Other Repo Folder'
           - 'Artifacts / GH Release Only'
+      select_repo:
+        description: 'Pick repo (run "Sync Storage Dropdowns" to refresh)'
+        required: false
+        type: choice
+        default: '(Manual / Use below)'
+        options:
+          # AUTO_SYNC_REPOS_START
+          - '(Manual / Use below)'
+          # AUTO_SYNC_REPOS_END
       other_repo:
-        description: 'Private repo name (APKs & keys; username auto)'
+        description: 'Or type repo name manually (overrides dropdown)'
         required: false
         type: string
         default: ''
+      select_apk_folder:
+        description: 'Pick APK folder / subfolder (from synced repo)'
+        required: false
+        type: choice
+        default: '(Default / Use below)'
+        options:
+          # AUTO_SYNC_APK_FOLDERS_START
+          - '(Default / Use below)'
+          # AUTO_SYNC_APK_FOLDERS_END
       target_folder:
-        description: 'APK folder in repo (blank = default)'
+        description: 'Or type new/custom APK folder (overrides dropdown)'
         required: false
         type: string
         default: ''
+      select_key_folder:
+        description: 'Pick key folder (.jks/.pass) from synced repo'
+        required: false
+        type: choice
+        default: '(Auto / Use below)'
+        options:
+          # AUTO_SYNC_KEY_FOLDERS_START
+          - '(Auto / Use below)'
+          # AUTO_SYNC_KEY_FOLDERS_END
       key_source_dir:
-        description: 'Key folder in same repo (.jks/.pass)'
+        description: 'Or type key folder manually (repo:path or path)'
         required: false
         type: string
         default: ''
@@ -72,8 +99,11 @@ jobs:
         id: cfg
         env:
           IN_SAVE_TARGET: ${{ inputs.save_target }}
+          IN_SELECT_REPO: ${{ inputs.select_repo }}
           IN_OTHER_REPO: ${{ inputs.other_repo }}
+          IN_SELECT_APK_FOLDER: ${{ inputs.select_apk_folder }}
           IN_TARGET_FOLDER: ${{ inputs.target_folder }}
+          IN_SELECT_KEY_FOLDER: ${{ inputs.select_key_folder }}
           IN_KEY_SOURCE_DIR: ${{ inputs.key_source_dir }}
           IN_KEY_BACKUP: ${{ inputs.key_backup_target }}
           VAR_STORAGE_REPO: ${{ vars.STORAGE_REPO }}
@@ -123,8 +153,30 @@ jobs:
           APP_REPO_NAME="${APP_REPO_NAME:-android_app}"
           SAFE_BRANCH="$(printf '%s' "$BRANCH_NAME" | tr '/' '_' | tr -cd 'A-Za-z0-9._-')"
           SAFE_BRANCH="${SAFE_BRANCH:-main}"
+          # Merge dropdown selections with manual text overrides (manual text always wins)
+          pick_with_fallback() {
+            local manual="$1" dropdown="$2" sentinel="$3"
+            local m_trim d_trim
+            m_trim="$(printf '%s' "$manual" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            d_trim="$(printf '%s' "$dropdown" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            if [ -n "$m_trim" ]; then
+              printf '%s' "$m_trim"
+            elif [ -n "$d_trim" ] && [ "$d_trim" != "$sentinel" ]; then
+              printf '%s' "$d_trim"
+            fi
+          }
+
+          RESOLVED_OTHER_REPO="$(pick_with_fallback "${IN_OTHER_REPO:-}" "${IN_SELECT_REPO:-}" "(Manual / Use below)")"
+          RESOLVED_TARGET_FOLDER="$(pick_with_fallback "${IN_TARGET_FOLDER:-}" "${IN_SELECT_APK_FOLDER:-}" "(Default / Use below)")"
+          RESOLVED_KEY_SOURCE_DIR="$(pick_with_fallback "${IN_KEY_SOURCE_DIR:-}" "${IN_SELECT_KEY_FOLDER:-}" "(Auto / Use below)")"
+
+          # Warn clearly if user picked a repo in the dropdown while leaving save_target on Own Repo Folder
+          if [ "$IN_SAVE_TARGET" = "Own Repo Folder" ] && [ -n "$RESOLVED_OTHER_REPO" ] && [ -z "${IN_KEY_SOURCE_DIR:-}" ]; then
+            echo "::warning::You picked repo '${RESOLVED_OTHER_REPO}', but 'APK storage location' is still 'Own Repo Folder'. Switch it to 'Other Repo Folder' if you want APKs saved there."
+          fi
+
           VAR_REPO_CLEAN="$(normalize_repo "${VAR_STORAGE_REPO:-}")"
-          IN_REPO_CLEAN="$(normalize_repo "${IN_OTHER_REPO:-}")"
+          IN_REPO_CLEAN="$(normalize_repo "${RESOLVED_OTHER_REPO:-}")"
           VAR_DIR_CLEAN="$(clean_rel_path "${VAR_STORAGE_DIR:-_signing}")"
           VAR_DIR_CLEAN="${VAR_DIR_CLEAN:-_signing}"
           STORAGE_BRANCH="$(printf '%s' "${VAR_STORAGE_BRANCH:-main}" | tr -d '[:space:]')"
@@ -147,10 +199,10 @@ jobs:
             exit 1
           fi
 
-          FOLDER_IN="$(clean_rel_path "${IN_TARGET_FOLDER:-}")"
+          FOLDER_IN="$(clean_rel_path "${RESOLVED_TARGET_FOLDER:-}")"
 
           # Parse optional key_source_dir (supports either 'folder/path' OR 'repo:folder/path')
-          RAW_KEY_SRC="$(printf '%s' "${IN_KEY_SOURCE_DIR:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          RAW_KEY_SRC="$(printf '%s' "${RESOLVED_KEY_SOURCE_DIR:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
           KEY_SRC_EXPLICIT="false"
           KEY_STORAGE_REPO=""
           KEY_STORAGE_DIR=""
