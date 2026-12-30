@@ -1,0 +1,663 @@
+# One-time (or fresh-repo) setup workflow:
+# 1. Enter ONE private repo name (username auto-added) + optional key folder inside it (.jks, .pass, .fingerprint.txt).
+#    - No secrets in this repo yet? Auto-adds all 4 Official Signing Secrets.
+#    - Secrets already exist? Choose Skip (keep repo own secrets) or Override with key folder.
+# 2. Choose where APKs go: Testing -> <folder>/, Releases -> <folder>/release/beta|stable.
+name: Setup Storage
+
+on:
+  workflow_dispatch:
+    inputs:
+      save_target:
+        description: 'APK storage location'
+        required: true
+        type: choice
+        default: 'Own Repo Folder'
+        options:
+          - 'Own Repo Folder'
+          - 'Other Repo Folder'
+          - 'Artifacts / GH Release Only'
+      other_repo:
+        description: 'Private repo name (APKs & keys; username auto)'
+        required: false
+        type: string
+        default: ''
+      target_folder:
+        description: 'APK folder in repo (blank = default)'
+        required: false
+        type: string
+        default: ''
+      key_source_dir:
+        description: 'Key folder in same repo (.jks/.pass)'
+        required: false
+        type: string
+        default: ''
+      existing_secrets_action:
+        description: 'If repo already has signing secrets'
+        required: true
+        type: choice
+        default: 'Skip (Keep repo own secrets)'
+        options:
+          - 'Skip (Keep repo own secrets)'
+          - 'Override with key folder'
+      key_backup_target:
+        description: 'New key backup (if none exists)'
+        required: true
+        type: choice
+        default: 'Auto (Storage Repo if set, else Artifact)'
+        options:
+          - 'Auto (Storage Repo if set, else Artifact)'
+          - 'Private Storage Repo'
+          - 'Download as Zip Artifact'
+
+concurrency:
+  group: android-storage-setup
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    name: Save Sticky Storage Config
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Validate & Build Sticky Config
+        id: cfg
+        env:
+          IN_SAVE_TARGET: ${{ inputs.save_target }}
+          IN_OTHER_REPO: ${{ inputs.other_repo }}
+          IN_TARGET_FOLDER: ${{ inputs.target_folder }}
+          IN_KEY_SOURCE_DIR: ${{ inputs.key_source_dir }}
+          IN_KEY_BACKUP: ${{ inputs.key_backup_target }}
+          VAR_STORAGE_REPO: ${{ vars.STORAGE_REPO }}
+          VAR_STORAGE_DIR: ${{ vars.STORAGE_DIR }}
+          VAR_STORAGE_BRANCH: ${{ vars.STORAGE_BRANCH }}
+          VAR_APK_BASE_DIR: ${{ vars.APK_STORAGE_DIR }}
+          HAS_STORAGE_TOKEN: ${{ secrets.STORAGE_REPO_TOKEN != '' }}
+          HAS_KS_SECRET: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+          PAT_TOKEN: ${{ secrets.STORAGE_REPO_TOKEN }}
+          IS_PRIVATE_REPO: ${{ github.event.repository.private }}
+          REPO_FULL: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+
+          clean_rel_path() {
+            printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s#^/*##; s#/*$##'
+          }
+
+          normalize_repo() {
+            local raw
+            raw="$(printf '%s' "$1" | tr -d '[:space:]')"
+            raw="${raw%.git}"
+            [ -z "$raw" ] && return 0
+            if [[ "$raw" == */* ]]; then
+              printf '%s' "$raw"
+            else
+              printf '%s/%s' "$REPO_OWNER" "$raw"
+            fi
+          }
+
+          validate_folder_path() {
+            local p="$1" label="$2"
+            if [ -z "$p" ] || [ "$p" = "." ]; then
+              echo "::error::Invalid ${label} '${p}'."
+              exit 1
+            fi
+            if printf '%s' "$p" | grep -Eq '(^|/)\.\.(/|$)|(^|/)\.git(/|$)|(^|/)\.github(/|$)|[^A-Za-z0-9._/-]'; then
+              echo "::error::Invalid ${label} '${p}'. Allowed: letters, numbers, '.', '_', '-', '/'. Cannot contain '..', '.git', or '.github'."
+              exit 1
+            fi
+          }
+
+          APP_REPO_NAME="$(printf '%s' "${REPO_FULL#*/}" | tr '[:upper:]' '[:lower:]' | tr '-' '_' | tr -cd 'a-z0-9_')"
+          APP_REPO_NAME="${APP_REPO_NAME:-android_app}"
+          SAFE_BRANCH="$(printf '%s' "$BRANCH_NAME" | tr '/' '_' | tr -cd 'A-Za-z0-9._-')"
+          SAFE_BRANCH="${SAFE_BRANCH:-main}"
+          VAR_REPO_CLEAN="$(normalize_repo "${VAR_STORAGE_REPO:-}")"
+          IN_REPO_CLEAN="$(normalize_repo "${IN_OTHER_REPO:-}")"
+          VAR_DIR_CLEAN="$(clean_rel_path "${VAR_STORAGE_DIR:-_signing}")"
+          VAR_DIR_CLEAN="${VAR_DIR_CLEAN:-_signing}"
+          STORAGE_BRANCH="$(printf '%s' "${VAR_STORAGE_BRANCH:-main}" | tr -d '[:space:]')"
+          STORAGE_BRANCH="${STORAGE_BRANCH:-main}"
+          BASE_ARCHIVE_DIR="$(clean_rel_path "${VAR_APK_BASE_DIR:-${REPO_FULL#*/}_${SAFE_BRANCH}}")"
+          BASE_ARCHIVE_DIR="${BASE_ARCHIVE_DIR:-${REPO_FULL#*/}_${SAFE_BRANCH}}"
+
+          validate_folder_path "$VAR_DIR_CLEAN" "STORAGE_DIR variable"
+          validate_folder_path "$BASE_ARCHIVE_DIR" "APK_STORAGE_DIR variable"
+          if [ -n "$VAR_REPO_CLEAN" ] && ! printf '%s' "$VAR_REPO_CLEAN" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+            echo "::error::Invalid STORAGE_REPO variable '${VAR_REPO_CLEAN}'. Enter repo name or owner/repo."
+            exit 1
+          fi
+          if [ -n "$IN_REPO_CLEAN" ] && ! printf '%s' "$IN_REPO_CLEAN" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+            echo "::error::Invalid other_repo input '${IN_REPO_CLEAN}'. Enter repo name (e.g. My_Apks) or owner/repo."
+            exit 1
+          fi
+          if ! printf '%s' "$STORAGE_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$'; then
+            echo "::error::Invalid STORAGE_BRANCH variable '${STORAGE_BRANCH}'."
+            exit 1
+          fi
+
+          FOLDER_IN="$(clean_rel_path "${IN_TARGET_FOLDER:-}")"
+
+          # Parse optional key_source_dir (supports either 'folder/path' OR 'repo:folder/path')
+          RAW_KEY_SRC="$(printf '%s' "${IN_KEY_SOURCE_DIR:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          KEY_SRC_EXPLICIT="false"
+          KEY_STORAGE_REPO=""
+          KEY_STORAGE_DIR=""
+          if [ -n "$RAW_KEY_SRC" ]; then
+            KEY_SRC_EXPLICIT="true"
+            if [[ "$RAW_KEY_SRC" == *:* ]]; then
+              KEY_REPO_PART="$(normalize_repo "${RAW_KEY_SRC%%:*}")"
+              KEY_DIR_PART="$(clean_rel_path "${RAW_KEY_SRC#*:}")"
+            else
+              KEY_REPO_PART="${IN_REPO_CLEAN:-$VAR_REPO_CLEAN}"
+              KEY_DIR_PART="$(clean_rel_path "$RAW_KEY_SRC")"
+            fi
+            if [ -z "$KEY_REPO_PART" ]; then
+              echo "::error::key_source_dir was provided, but no private repo name was set. Fill 'other_repo' or use 'repo:folder/path'."
+              exit 1
+            fi
+            if ! printf '%s' "$KEY_REPO_PART" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+              echo "::error::Invalid key repo '${KEY_REPO_PART}'. Enter repo name or owner/repo."
+              exit 1
+            fi
+            validate_folder_path "$KEY_DIR_PART" "key_source_dir"
+            if [ "$HAS_STORAGE_TOKEN" != "true" ]; then
+              echo "::error::STORAGE_REPO_TOKEN secret is required to import your keystore from '${KEY_REPO_PART}'."
+              exit 1
+            fi
+            KEY_STORAGE_REPO="$KEY_REPO_PART"
+            KEY_STORAGE_DIR="$KEY_DIR_PART"
+          elif [ "$HAS_KS_SECRET" != "true" ] && [ "$HAS_STORAGE_TOKEN" = "true" ] && [ -n "${IN_REPO_CLEAN:-$VAR_REPO_CLEAN}" ]; then
+            # Auto-probe default signing folder on fresh repos that have a private repo + token but no secrets yet
+            KEY_STORAGE_REPO="${IN_REPO_CLEAN:-$VAR_REPO_CLEAN}"
+            KEY_STORAGE_DIR="$VAR_DIR_CLEAN"
+          fi
+
+          APK_STORAGE_MODE="own_repo"
+          APK_STORAGE_REPO=""
+          COMMIT_REPO_NAME=""
+          COMMIT_KEY_REPO=""
+          COMMIT_KEY_DIR=""
+          REPO_VISIBILITY_NOTE=""
+          git config --local --unset-all http.https://github.com/.extraheader 2>/dev/null || true
+          PAT_CLEAN="$(printf '%s' "${PAT_TOKEN:-}" | tr -d '[:space:]')"
+          GIT_AUTH_ARG=""
+          if [ -n "$PAT_CLEAN" ]; then
+            B64_AUTH="$(printf 'x-access-token:%s' "$PAT_CLEAN" | base64 -w0)"
+            echo "::add-mask::$B64_AUTH"
+            GIT_AUTH_ARG="http.https://github.com/.extraheader=AUTHORIZATION: basic ${B64_AUTH}"
+          fi
+
+          case "$IN_SAVE_TARGET" in
+            "Own Repo Folder")
+              APK_STORAGE_MODE="own_repo"
+              BASE_TARGET="${FOLDER_IN:-apks}"
+              TESTING_FOLDER="$BASE_TARGET"
+              RELEASE_FOLDER="${BASE_TARGET}/release"
+              ;;
+            "Other Repo Folder")
+              APK_STORAGE_MODE="other_repo"
+              APK_STORAGE_REPO="${IN_REPO_CLEAN:-$VAR_REPO_CLEAN}"
+              if [ -z "$APK_STORAGE_REPO" ]; then
+                echo "::error::'Other Repo Folder' selected, but neither other_repo input nor STORAGE_REPO variable is set."
+                exit 1
+              fi
+              if [ "$HAS_STORAGE_TOKEN" != "true" ]; then
+                echo "::error::STORAGE_REPO_TOKEN secret is required to push to '${APK_STORAGE_REPO}'."
+                exit 1
+              fi
+              if [ -n "$FOLDER_IN" ] && [ "$FOLDER_IN" = "$APK_STORAGE_REPO" ]; then
+                echo "::warning::You entered the repo name in target_folder too — ignoring it and using default folder '${BASE_ARCHIVE_DIR}'."
+                FOLDER_IN=""
+              fi
+              BASE_TARGET="${FOLDER_IN:-$BASE_ARCHIVE_DIR}"
+              TESTING_FOLDER="$BASE_TARGET"
+              RELEASE_FOLDER="${BASE_TARGET}/release"
+
+              # Verify token & repo access immediately during setup
+              if ! git -c "$GIT_AUTH_ARG" ls-remote "https://github.com/${APK_STORAGE_REPO}.git" >/dev/null; then
+                echo "::error::Could not access '${APK_STORAGE_REPO}' with STORAGE_REPO_TOKEN."
+                exit 1
+              fi
+
+              # Never leak a private other_repo name into a public app repo's git history
+              if [ -n "$IN_REPO_CLEAN" ] && [ "$IN_REPO_CLEAN" != "$VAR_REPO_CLEAN" ]; then
+                if [ "$IS_PRIVATE_REPO" = "true" ]; then
+                  COMMIT_REPO_NAME="$IN_REPO_CLEAN"
+                else
+                  COMMIT_REPO_NAME=""
+                  REPO_VISIBILITY_NOTE="Note: App repo is public, so private repo name was saved in Actions cache only (not committed). Set STORAGE_REPO variable for permanent >7-day memory."
+                fi
+              fi
+              ;;
+            "Artifacts / GH Release Only")
+              APK_STORAGE_MODE="none"
+              TESTING_FOLDER="artifacts"
+              RELEASE_FOLDER="github_release"
+              ;;
+          esac
+
+          # Verify key repo access too if different from APK storage repo
+          if [ -n "$KEY_STORAGE_REPO" ] && [ "$KEY_STORAGE_REPO" != "$APK_STORAGE_REPO" ]; then
+            if ! git -c "$GIT_AUTH_ARG" ls-remote "https://github.com/${KEY_STORAGE_REPO}.git" >/dev/null; then
+              if [ "$KEY_SRC_EXPLICIT" = "true" ]; then
+                echo "::error::Could not access key repo '${KEY_STORAGE_REPO}' with STORAGE_REPO_TOKEN."
+                exit 1
+              else
+                KEY_STORAGE_REPO=""
+                KEY_STORAGE_DIR=""
+              fi
+            fi
+          fi
+
+          if [ -n "$KEY_STORAGE_REPO" ] && [ "$IS_PRIVATE_REPO" = "true" ]; then
+            COMMIT_KEY_REPO="$KEY_STORAGE_REPO"
+            COMMIT_KEY_DIR="$KEY_STORAGE_DIR"
+          fi
+
+          if [ "$APK_STORAGE_MODE" != "none" ]; then
+            validate_folder_path "$TESTING_FOLDER" "target_folder"
+            validate_folder_path "$RELEASE_FOLDER" "target_folder/release"
+          fi
+
+          case "$IN_KEY_BACKUP" in
+            "Private Storage Repo")     KEY_BACKUP_MODE="storage_repo" ;;
+            "Download as Zip Artifact") KEY_BACKUP_MODE="artifact" ;;
+            *)                          KEY_BACKUP_MODE="auto" ;;
+          esac
+
+          mkdir -p "$HOME/.apk-storage-cache"
+          {
+            echo "APK_STORAGE_MODE=${APK_STORAGE_MODE}"
+            echo "APK_STORAGE_REPO=${APK_STORAGE_REPO}"
+            echo "TESTING_FOLDER=${TESTING_FOLDER}"
+            echo "RELEASE_FOLDER=${RELEASE_FOLDER}"
+            echo "KEY_BACKUP_MODE=${KEY_BACKUP_MODE}"
+            echo "KEY_STORAGE_REPO=${KEY_STORAGE_REPO}"
+            echo "KEY_STORAGE_DIR=${KEY_STORAGE_DIR}"
+          } > "$HOME/.apk-storage-cache/config.env"
+
+          mkdir -p ".apk-storage"
+          {
+            echo "APK_STORAGE_MODE=${APK_STORAGE_MODE}"
+            echo "APK_STORAGE_REPO=${COMMIT_REPO_NAME}"
+            echo "TESTING_FOLDER=${TESTING_FOLDER}"
+            echo "RELEASE_FOLDER=${RELEASE_FOLDER}"
+            echo "KEY_BACKUP_MODE=${KEY_BACKUP_MODE}"
+            echo "KEY_STORAGE_REPO=${COMMIT_KEY_REPO}"
+            echo "KEY_STORAGE_DIR=${COMMIT_KEY_DIR}"
+          } > ".apk-storage/config.env"
+
+          {
+            echo "app_repo_name=${APP_REPO_NAME}"
+            echo "apk_storage_mode=${APK_STORAGE_MODE}"
+            echo "apk_storage_repo=${APK_STORAGE_REPO}"
+            echo "key_storage_repo=${KEY_STORAGE_REPO}"
+            echo "key_storage_dir=${KEY_STORAGE_DIR}"
+            echo "key_src_explicit=${KEY_SRC_EXPLICIT}"
+            echo "testing_folder=${TESTING_FOLDER}"
+            echo "release_folder=${RELEASE_FOLDER}"
+            echo "key_backup_mode=${KEY_BACKUP_MODE}"
+            echo "storage_branch=${STORAGE_BRANCH}"
+            echo "base_archive_dir=${BASE_ARCHIVE_DIR}"
+            echo "visibility_note=${REPO_VISIBILITY_NOTE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bootstrap Signing Secrets from Private Repo
+        id: keyboot
+        if: steps.cfg.outputs.key_storage_repo != '' && steps.cfg.outputs.key_storage_dir != ''
+        env:
+          PAT_TOKEN: ${{ secrets.STORAGE_REPO_TOKEN }}
+          HAS_KS_SECRET: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+          EXISTING_ACTION: ${{ inputs.existing_secrets_action }}
+          KEY_STORAGE_REPO: ${{ steps.cfg.outputs.key_storage_repo }}
+          KEY_STORAGE_DIR: ${{ steps.cfg.outputs.key_storage_dir }}
+          KEY_SRC_EXPLICIT: ${{ steps.cfg.outputs.key_src_explicit }}
+          STORAGE_BRANCH: ${{ steps.cfg.outputs.storage_branch }}
+          APP_REPO_NAME: ${{ steps.cfg.outputs.app_repo_name }}
+          VAR_KEY_NAME: ${{ vars.SIGNING_KEY_NAME }}
+          REPO_FULL: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          export GIT_TERMINAL_PROMPT=0
+          git config --local --unset-all http.https://github.com/.extraheader 2>/dev/null || true
+
+          if [ "$HAS_KS_SECRET" = "true" ] && [ "$EXISTING_ACTION" != "Override with key folder" ]; then
+            echo "Existing signing secrets detected and option is '${EXISTING_ACTION}' — keeping repo's own secrets untouched."
+            echo "status=kept_existing_secrets" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PAT_CLEAN="$(printf '%s' "${PAT_TOKEN:-}" | tr -d '[:space:]')"
+          B64_AUTH="$(printf 'x-access-token:%s' "$PAT_CLEAN" | base64 -w0)"
+          echo "::add-mask::$B64_AUTH"
+          GIT_AUTH_ARG="http.https://github.com/.extraheader=AUTHORIZATION: basic ${B64_AUTH}"
+          KEY_URL="https://github.com/${KEY_STORAGE_REPO}.git"
+
+          rm -rf key_src_clone
+          if ! git -c "$GIT_AUTH_ARG" clone --depth 1 --filter=blob:none --no-checkout --branch "$STORAGE_BRANCH" "$KEY_URL" key_src_clone; then
+            if [ "$KEY_SRC_EXPLICIT" = "true" ]; then
+              echo "::error::Failed to clone key repo '${KEY_STORAGE_REPO}' (${STORAGE_BRANCH})."
+              exit 1
+            fi
+            echo "status=skipped_no_clone" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -c "$GIT_AUTH_ARG" -C key_src_clone sparse-checkout init --cone
+          git -c "$GIT_AUTH_ARG" -C key_src_clone sparse-checkout set "$KEY_STORAGE_DIR"
+          git -c "$GIT_AUTH_ARG" -C key_src_clone checkout "$STORAGE_BRANCH"
+
+          SEARCH_BASE="key_src_clone/${KEY_STORAGE_DIR}"
+          if [ ! -d "$SEARCH_BASE" ]; then
+            if [ "$KEY_SRC_EXPLICIT" = "true" ]; then
+              echo "::error::Folder '${KEY_STORAGE_DIR}' not found in '${KEY_STORAGE_REPO}'."
+              exit 1
+            fi
+            rm -rf key_src_clone
+            echo "status=skipped_no_folder" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          RAW_KEY_NAME="$(printf '%s' "${VAR_KEY_NAME:-}" | tr -d '[:space:]')"
+          RAW_KEY_NAME="${RAW_KEY_NAME%.jks}"
+
+          MATCHED_KS=""
+          APP_SUB="${SEARCH_BASE}/${APP_REPO_NAME}"
+          CANDS=()
+          if [ -n "$RAW_KEY_NAME" ]; then
+            CANDS=("${SEARCH_BASE}/${RAW_KEY_NAME}.jks" "${APP_SUB}/${RAW_KEY_NAME}.jks")
+          else
+            CANDS=(
+              "${SEARCH_BASE}/${APP_REPO_NAME}_official_key.jks"
+              "${APP_SUB}/${APP_REPO_NAME}_official_key.jks"
+              "${SEARCH_BASE}/${APP_REPO_NAME}_release_official_key.jks"
+              "${APP_SUB}/${APP_REPO_NAME}_release_official_key.jks"
+            )
+          fi
+          for c in "${CANDS[@]}"; do
+            if [ -s "$c" ]; then
+              MATCHED_KS="$c"
+              break
+            fi
+          done
+          if [ -z "$MATCHED_KS" ]; then
+            DIRECT_JKS=("$SEARCH_BASE"/*.jks)
+            if [ "${#DIRECT_JKS[@]}" -eq 1 ] && [ -s "${DIRECT_JKS[0]}" ]; then
+              MATCHED_KS="${DIRECT_JKS[0]}"
+            elif [ -d "$APP_SUB" ]; then
+              SUB_JKS=("$APP_SUB"/*.jks)
+              if [ "${#SUB_JKS[@]}" -eq 1 ] && [ -s "${SUB_JKS[0]}" ]; then
+                MATCHED_KS="${SUB_JKS[0]}"
+              fi
+            fi
+          fi
+
+          if [ -z "$MATCHED_KS" ]; then
+            rm -rf key_src_clone
+            if [ "$KEY_SRC_EXPLICIT" = "true" ]; then
+              echo "::error::Could not find a unique .jks keystore inside '${KEY_STORAGE_REPO}/${KEY_STORAGE_DIR}'."
+              exit 1
+            fi
+            echo "status=skipped_no_jks" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          STEM="${MATCHED_KS%.jks}"
+          PASS_FILE="${STEM}.pass"
+          if [ ! -s "$PASS_FILE" ]; then
+            DIR_PASS=("$(dirname "$MATCHED_KS")"/*.pass)
+            if [ "${#DIR_PASS[@]}" -eq 1 ] && [ -s "${DIR_PASS[0]}" ]; then
+              PASS_FILE="${DIR_PASS[0]}"
+            else
+              rm -rf key_src_clone
+              echo "::error::Missing .pass file next to '${MATCHED_KS}'."
+              exit 1
+            fi
+          fi
+
+          KS_PASS="$(tr -d '[:space:]' < "$PASS_FILE")"
+          echo "::add-mask::$KS_PASS"
+
+          if [ -s "${STEM}.alias" ]; then
+            KEY_ALIAS="$(tr -d '[:space:]' < "${STEM}.alias")"
+          else
+            ALIASES="$(keytool -list -keystore "$MATCHED_KS" -storepass "$KS_PASS" 2>/dev/null | awk -F',' '/PrivateKeyEntry/{gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1}')"
+            A_COUNT="$(printf '%s\n' "$ALIASES" | sed '/^$/d' | wc -l | tr -d ' ')"
+            if [ "$A_COUNT" -ne 1 ]; then
+              rm -rf key_src_clone
+              echo "::error::Keystore has ${A_COUNT} PrivateKeyEntry alias(es). Add a matching .alias file next to your .jks."
+              exit 1
+            fi
+            KEY_ALIAS="$ALIASES"
+          fi
+
+          ACTUAL_SHA256="$(keytool -list -v -keystore "$MATCHED_KS" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ': ' | tr '[:lower:]' '[:upper:]')"
+          if ! printf '%s' "$ACTUAL_SHA256" | grep -Eq '^[A-F0-9]{64}$'; then
+            rm -rf key_src_clone
+            echo "::error::Failed to verify SHA-256 of '${MATCHED_KS}' with alias '${KEY_ALIAS}'. Check your .pass file."
+            exit 1
+          fi
+
+          # Cross-check against paired .sha256 / .fingerprint.txt & any existing repo baseline
+          check_fp() {
+            local expected="$1" src="$2"
+            expected="$(printf '%s' "$expected" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+            if printf '%s' "$expected" | grep -Eq '^[A-F0-9]{64}$' && [ "$expected" != "$ACTUAL_SHA256" ]; then
+              rm -rf key_src_clone
+              echo "::error::Keystore fingerprint mismatch! .jks=${ACTUAL_SHA256} != ${src}=${expected}. Secrets were NOT modified."
+              exit 1
+            fi
+          }
+          [ -s "${STEM}.sha256" ] && check_fp "$(cat "${STEM}.sha256")" "${STEM}.sha256"
+          if [ -s "${STEM}.fingerprint.txt" ]; then
+            FP_TXT="$(sed -nE 's/.*([A-Fa-f0-9]{2}(:[A-Fa-f0-9]{2}){31}|[A-Fa-f0-9]{64}).*/\1/p' "${STEM}.fingerprint.txt" | head -n 1 || true)"
+            [ -n "$FP_TXT" ] && check_fp "$FP_TXT" "${STEM}.fingerprint.txt"
+          fi
+          RESET_BASELINE="false"
+          if [ -s ".apk-storage/.last_official_sha256" ]; then
+            PREV_REPO_FP="$(tr -d ':[:space:]' < ".apk-storage/.last_official_sha256" | tr '[:lower:]' '[:upper:]')"
+            if printf '%s' "$PREV_REPO_FP" | grep -Eq '^[A-F0-9]{64}$' && [ "$PREV_REPO_FP" != "$ACTUAL_SHA256" ]; then
+              if [ "$EXISTING_ACTION" = "Override with key folder" ]; then
+                echo "::warning::Overriding old repo baseline SHA-256 (${PREV_REPO_FP}) with key folder SHA-256 (${ACTUAL_SHA256}). Uninstall any old APK signed with the previous key once before installing new builds."
+                mkdir -p ".apk-storage"
+                printf '%s' "$ACTUAL_SHA256" > ".apk-storage/.last_official_sha256"
+                RESET_BASELINE="true"
+              else
+                rm -rf key_src_clone
+                echo "::error::Keystore fingerprint mismatch! .jks=${ACTUAL_SHA256} != .apk-storage/.last_official_sha256=${PREV_REPO_FP}. Secrets were NOT modified. If you want to replace the old test baseline with this key, re-run Setup Storage with 'Override with key folder'."
+                exit 1
+              fi
+            fi
+          fi
+
+          # Push all 4 signing secrets to the fresh repo via gh CLI (stdin only — never printed)
+          B64_KS="$(mktemp)"
+          trap 'rm -f "$B64_KS"; rm -rf key_src_clone' EXIT
+          base64 -w0 "$MATCHED_KS" > "$B64_KS"
+
+          if GH_TOKEN="$PAT_CLEAN" gh secret set RELEASE_KEYSTORE_BASE64 --repo "$REPO_FULL" < "$B64_KS" >/dev/null 2>&1 \
+            && printf '%s' "$KS_PASS" | GH_TOKEN="$PAT_CLEAN" gh secret set RELEASE_KEYSTORE_PASSWORD --repo "$REPO_FULL" >/dev/null 2>&1 \
+            && printf '%s' "$KEY_ALIAS" | GH_TOKEN="$PAT_CLEAN" gh secret set RELEASE_KEY_ALIAS --repo "$REPO_FULL" >/dev/null 2>&1 \
+            && printf '%s' "$KS_PASS" | GH_TOKEN="$PAT_CLEAN" gh secret set RELEASE_KEY_PASSWORD --repo "$REPO_FULL" >/dev/null 2>&1; then
+            if [ "$HAS_KS_SECRET" = "true" ]; then
+              STATUS="secrets_overridden"
+              echo "Overrode all 4 Official Signing Secrets in ${REPO_FULL} (SHA-256: ${ACTUAL_SHA256})."
+            else
+              STATUS="secrets_added"
+              echo "Added all 4 Official Signing Secrets to ${REPO_FULL} (SHA-256: ${ACTUAL_SHA256})."
+            fi
+          else
+            STATUS="fallback_direct_read"
+            echo "::warning::Your STORAGE_REPO_TOKEN lacks 'Actions Secrets: Read & Write' permission, so secrets could not be written automatically. Saved key folder path instead — Testing & Release will still read your key directly from '${KEY_STORAGE_REPO}/${KEY_STORAGE_DIR}'."
+          fi
+
+          {
+            echo "status=${STATUS}"
+            echo "sha256=${ACTUAL_SHA256}"
+            echo "key_file=$(basename "$MATCHED_KS")"
+            echo "reset_baseline=${RESET_BASELINE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Save Permanent Config to Own Repo (.apk-storage/config.env)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL: ${{ github.repository }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          RESET_BASELINE: ${{ steps.keyboot.outputs.reset_baseline }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git config --local --unset-all http.https://github.com/.extraheader 2>/dev/null || true
+          B64_GH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$B64_GH"
+          GIT_GH_AUTH="http.https://github.com/.extraheader=AUTHORIZATION: basic ${B64_GH}"
+          OWN_URL="https://github.com/${REPO_FULL}.git"
+
+          for attempt in 1 2 3; do
+            rm -rf own_cfg_push
+            git -c "$GIT_GH_AUTH" clone --depth 1 --branch "$BRANCH_NAME" "$OWN_URL" own_cfg_push
+            mkdir -p own_cfg_push/.apk-storage
+            cp .apk-storage/config.env own_cfg_push/.apk-storage/config.env
+            if [ "${RESET_BASELINE:-false}" = "true" ] && [ -s ".apk-storage/.last_official_sha256" ]; then
+              cp .apk-storage/.last_official_sha256 own_cfg_push/.apk-storage/.last_official_sha256
+            fi
+            cd own_cfg_push
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add -- .apk-storage/config.env
+            if [ "${RESET_BASELINE:-false}" = "true" ] && [ -s ".apk-storage/.last_official_sha256" ]; then
+              git add -- .apk-storage/.last_official_sha256
+            fi
+            if git diff --cached --quiet; then
+              echo "Config unchanged in own repo."
+              cd ..
+              break
+            fi
+            git commit -m "Update APK storage config [skip ci]"
+            if git -c "$GIT_GH_AUTH" push origin "HEAD:${BRANCH_NAME}"; then
+              echo "Saved .apk-storage/config.env to ${REPO_FULL}."
+              cd ..
+              break
+            fi
+            cd ..
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Failed to push .apk-storage/config.env after 3 attempts."
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Sync Folder Memory to Other Repo
+        if: steps.cfg.outputs.apk_storage_mode == 'other_repo'
+        env:
+          PAT_TOKEN: ${{ secrets.STORAGE_REPO_TOKEN }}
+          APK_STORAGE_REPO: ${{ steps.cfg.outputs.apk_storage_repo }}
+          STORAGE_BRANCH: ${{ steps.cfg.outputs.storage_branch }}
+          BASE_ARCHIVE_DIR: ${{ steps.cfg.outputs.base_archive_dir }}
+          TESTING_FOLDER: ${{ steps.cfg.outputs.testing_folder }}
+          RELEASE_FOLDER: ${{ steps.cfg.outputs.release_folder }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git config --local --unset-all http.https://github.com/.extraheader 2>/dev/null || true
+          PAT_CLEAN="$(printf '%s' "${PAT_TOKEN:-}" | tr -d '[:space:]')"
+          B64_AUTH="$(printf 'x-access-token:%s' "$PAT_CLEAN" | base64 -w0)"
+          echo "::add-mask::$B64_AUTH"
+          GIT_AUTH_ARG="http.https://github.com/.extraheader=AUTHORIZATION: basic ${B64_AUTH}"
+          URL="https://github.com/${APK_STORAGE_REPO}.git"
+
+          rm -rf ext_cfg_push
+          if git -c "$GIT_AUTH_ARG" clone --depth 1 --branch "$STORAGE_BRANCH" "$URL" ext_cfg_push; then
+            echo "Cloned ${APK_STORAGE_REPO}."
+          else
+            LS_OUT="$(git -c "$GIT_AUTH_ARG" ls-remote "$URL")"
+            if [ -z "$LS_OUT" ]; then
+              mkdir -p ext_cfg_push
+              git -C ext_cfg_push init
+              git -C ext_cfg_push remote add origin "$URL"
+              git -C ext_cfg_push checkout -b "$STORAGE_BRANCH"
+            else
+              echo "::error::Failed to clone '${APK_STORAGE_REPO}' (${STORAGE_BRANCH})."
+              exit 1
+            fi
+          fi
+
+          mkdir -p "ext_cfg_push/${BASE_ARCHIVE_DIR}/.metadata"
+          printf '%s' "$TESTING_FOLDER" > "ext_cfg_push/${BASE_ARCHIVE_DIR}/.metadata/.last_selected_folder_testing"
+          printf '%s' "$RELEASE_FOLDER" > "ext_cfg_push/${BASE_ARCHIVE_DIR}/.metadata/.last_selected_folder_release"
+          # Clean up any loose legacy .last_* tracking files in root of BASE_ARCHIVE_DIR
+          rm -f "ext_cfg_push/${BASE_ARCHIVE_DIR}"/.last_* 2>/dev/null || true
+
+          cd ext_cfg_push
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -- "$BASE_ARCHIVE_DIR"
+          if ! git diff --cached --quiet; then
+            git commit -m "Update sticky folder config [skip ci]"
+            git -c "$GIT_AUTH_ARG" push origin "HEAD:${STORAGE_BRANCH}"
+          fi
+
+      - name: Cache Sticky Storage Config
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.apk-storage-cache
+          key: apk-storage-config-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Write Setup Summary
+        env:
+          MODE: ${{ steps.cfg.outputs.apk_storage_mode }}
+          REPO: ${{ steps.cfg.outputs.apk_storage_repo }}
+          KEY_REPO: ${{ steps.cfg.outputs.key_storage_repo }}
+          KEY_DIR: ${{ steps.cfg.outputs.key_storage_dir }}
+          KEY_STATUS: ${{ steps.keyboot.outputs.status }}
+          KEY_SHA: ${{ steps.keyboot.outputs.sha256 }}
+          KEY_FILE: ${{ steps.keyboot.outputs.key_file }}
+          TEST_DIR: ${{ steps.cfg.outputs.testing_folder }}
+          REL_DIR: ${{ steps.cfg.outputs.release_folder }}
+          KEY_BACKUP: ${{ steps.cfg.outputs.key_backup_mode }}
+          NOTE: ${{ steps.cfg.outputs.visibility_note }}
+          REPO_FULL: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = "other_repo" ]; then
+            TARGET_DESC="${REPO}"
+          elif [ "$MODE" = "own_repo" ]; then
+            TARGET_DESC="${REPO_FULL} (own repo)"
+          else
+            TARGET_DESC="Artifacts / GitHub Release only"
+          fi
+          {
+            echo "### ✅ Setup Complete"
+            echo "- **APK Storage:** \`${TARGET_DESC}\`"
+            echo "- **Testing Folder (main):** \`${TEST_DIR}\`"
+            echo "- **Release Folder (auto):** \`${REL_DIR}\` (beta → \`/beta\`, stable → \`/stable\`)"
+            echo "- **New Key Backup:** \`${KEY_BACKUP}\`"
+            if [ "${KEY_STATUS:-}" = "secrets_added" ]; then
+              echo "- **Signing Key:** ✅ Imported \`${KEY_FILE}\` from \`${KEY_REPO}/${KEY_DIR}\` → **all 4 GitHub Secrets auto-added!**"
+              echo "- **Verified SHA-256:** \`${KEY_SHA}\`"
+            elif [ "${KEY_STATUS:-}" = "secrets_overridden" ]; then
+              echo "- **Signing Key:** 🔄 Overrode existing secrets with \`${KEY_FILE}\` from \`${KEY_REPO}/${KEY_DIR}\`!"
+              echo "- **Verified SHA-256:** \`${KEY_SHA}\`"
+            elif [ "${KEY_STATUS:-}" = "kept_existing_secrets" ]; then
+              echo "- **Signing Key:** ⏭️ Kept this repo's existing signing secrets untouched (Skip selected)."
+            elif [ "${KEY_STATUS:-}" = "fallback_direct_read" ]; then
+              echo "- **Signing Key:** ⚠️ Verified \`${KEY_FILE}\` (\`${KEY_SHA}\`), but token lacks **Secrets: Read & Write**. Testing & Release will still read directly from \`${KEY_REPO}/${KEY_DIR}\`."
+            elif [ -n "$KEY_REPO" ]; then
+              echo "- **Signing Key:** Checked \`${KEY_REPO}/${KEY_DIR}\` (no auto-import needed)."
+            fi
+            [ -n "$NOTE" ] && echo "- ⚠️ ${NOTE}"
+            echo ""
+            echo "From now on, just tap **Run workflow** in **Testing** (1 checkbox) or **Publish Release** (beta/stable + checkbox)!"
+          } >> "$GITHUB_STEP_SUMMARY"
